@@ -1,0 +1,5 @@
+CarRentalCJK.ttf
+
+该字体文件仅用于本地演示环境的合同 PDF 中文渲染，来源于当前项目安装机的系统字体（SimHei）。
+如项目用于对外分发或生产环境，请替换为已获授权/开源许可的中文字体（例如 Noto Sans CJK、思源黑体），
+并通过 app.contract.font-path 或 CONTRACT_FONT_PATH 指向新的字体文件。

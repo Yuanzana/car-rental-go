@@ -1,0 +1,219 @@
+{
+  "schema_version": 1,
+  "name": "AI 评测用受控夹具（不是生产数据）",
+  "description": "全部用户、车辆、订单、钱包与政策均为评测专用的合成数据，仅用于可重复的离线/沙箱评测。请勿导入生产数据库或据此判断真实库存、价格、订单或知识库条款。",
+  "reference_date": "2026-12-17",
+  "users": {
+    "5": {
+      "display_name": "张伟",
+      "wallet": {"balance": 51386.0, "frozen": 4000.0}
+    },
+    "6": {
+      "display_name": "李娜",
+      "wallet": {"balance": 77420.5, "frozen": 2600.0}
+    }
+  },
+  "cars": [
+    {
+      "id": 56, "title": "比亚迪 宋PLUS", "category": 4, "seatNum": 5, "gearbox": 1,
+      "energy": 3, "displacement": "1.5T", "mileage": 12000, "dayPrice": 259,
+      "deposit": 3000, "score": 4.8, "rentCount": 96, "tags": "混动,SUV",
+      "description": "家用大空间插电混动 SUV，亏电油耗低，适合一家五口周末出游。",
+      "storeName": "浦东陆家嘴店", "storeAddress": "上海市浦东新区世纪大道 100 号",
+      "coverImg": "/img/cars/car-56.webp", "cityCode": "310100", "city": "上海"
+    },
+    {
+      "id": 100, "title": "丰田 赛那", "category": 5, "seatNum": 7, "gearbox": 1,
+      "energy": 3, "displacement": "2.5L", "mileage": 18000, "dayPrice": 469,
+      "deposit": 4000, "score": 4.9, "rentCount": 72, "tags": "混动,7座",
+      "description": "七座混动 MPV，第二排独立座椅，后备箱空间大，适合全家出行。",
+      "storeName": "虹桥天地店", "storeAddress": "上海市闵行区申长路 688 号",
+      "coverImg": "/img/cars/car-100.webp", "cityCode": "310100", "city": "上海"
+    },
+    {
+      "id": 47, "title": "奥迪 Q5L", "category": 4, "seatNum": 5, "gearbox": 1,
+      "energy": 1, "displacement": "2.0T", "mileage": 9000, "dayPrice": 644,
+      "deposit": 5300, "score": 4.9, "rentCount": 120, "tags": "豪华,SUV",
+      "description": "五座豪华 SUV，quattro 四驱，2.0T 动力充沛，商务出游两相宜。",
+      "storeName": "浦东陆家嘴店", "storeAddress": "上海市浦东新区世纪大道 100 号",
+      "coverImg": "/img/cars/car-47.webp", "cityCode": "310100", "city": "上海"
+    },
+    {
+      "id": 12, "title": "大众 朗逸", "category": 1, "seatNum": 5, "gearbox": 1,
+      "energy": 1, "displacement": "1.5L", "mileage": 23000, "dayPrice": 189,
+      "deposit": 2000, "score": 4.6, "rentCount": 210, "tags": "经济,省油",
+      "description": "经济型家用轿车，油耗低，适合城市通勤。",
+      "storeName": "人民广场店", "storeAddress": "上海市黄浦区西藏中路 268 号",
+      "coverImg": "/img/cars/car-12.webp", "cityCode": "310100", "city": "上海"
+    },
+    {
+      "id": 31, "title": "特斯拉 Model 3", "category": 6, "seatNum": 5, "gearbox": 1,
+      "energy": 2, "displacement": "—", "mileage": 15000, "dayPrice": 399,
+      "deposit": 3000, "score": 4.7, "rentCount": 88, "tags": "纯电,新能源",
+      "description": "纯电轿车，智能辅助驾驶，适合城市周边出行。",
+      "storeName": "国贸店", "storeAddress": "北京市朝阳区建国门外大街 1 号",
+      "coverImg": "/img/cars/car-31.webp", "cityCode": "110100", "city": "北京"
+    },
+    {
+      "id": 62, "title": "别克 GL8", "category": 5, "seatNum": 7, "gearbox": 1,
+      "energy": 1, "displacement": "2.0T", "mileage": 20000, "dayPrice": 529,
+      "deposit": 5000, "score": 4.8, "rentCount": 66, "tags": "商务,7座",
+      "description": "七座商务 MPV，第二排航空座椅，乘坐舒适。",
+      "storeName": "国贸店", "storeAddress": "北京市朝阳区建国门外大街 1 号",
+      "coverImg": "/img/cars/car-62.webp", "cityCode": "110100", "city": "北京"
+    },
+    {
+      "id": 83, "title": "小鹏 P7", "category": 6, "seatNum": 5, "gearbox": 1,
+      "energy": 2, "displacement": "—", "mileage": 16000, "dayPrice": 359,
+      "deposit": 2500, "score": 4.6, "rentCount": 55, "tags": "纯电,智能",
+      "description": "纯电轿跑，续航扎实，智能座舱。",
+      "storeName": "南山科技园店", "storeAddress": "深圳市南山区科技园南区 8 号",
+      "coverImg": "/img/cars/car-83.webp", "cityCode": "440300", "city": "深圳"
+    },
+    {
+      "id": 71, "title": "理想 L7", "category": 4, "seatNum": 5, "gearbox": 1,
+      "energy": 3, "displacement": "1.5T", "mileage": 8000, "dayPrice": 599,
+      "deposit": 4000, "score": 4.9, "rentCount": 103, "tags": "增程,SUV",
+      "description": "增程式大五座 SUV，空间宽敞，适合长途自驾。",
+      "storeName": "春熙路店", "storeAddress": "成都市锦江区春熙路 88 号",
+      "coverImg": "/img/cars/car-71.webp", "cityCode": "510100", "city": "成都"
+    }
+  ],
+  "orders": {
+    "5": [
+      {
+        "orderNo": "RO20261215080000789123", "carTitle": "奥迪 Q5L", "carId": 47,
+        "status": 10, "statusLabel": "待支付", "createTime": "2026-12-15T08:00:00",
+        "startTime": "2026-12-18T09:00:00", "endTime": "2026-12-19T09:00:00",
+        "rentDays": 1, "rentAmount": 644.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 644.0, "depositAmount": 5300.0,
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-12-15T08:00:00"}
+        ]
+      },
+      {
+        "orderNo": "RO20261212120000123456", "carTitle": "丰田 赛那", "carId": 100,
+        "status": 20, "statusLabel": "待取车", "createTime": "2026-12-12T12:00:00",
+        "startTime": "2026-12-20T10:00:00", "endTime": "2026-12-22T10:00:00",
+        "rentDays": 2, "rentAmount": 938.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 938.0, "depositAmount": 4000.0, "payType": 1, "payTime": "2026-12-12T12:02:00",
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-12-12T12:00:00"},
+          {"toStatus": 20, "operatorType": "USER", "reason": "支付成功，待取车", "createTime": "2026-12-12T12:02:00"}
+        ]
+      },
+      {
+        "orderNo": "RO20261120093000456789", "carTitle": "比亚迪 宋PLUS", "carId": 56,
+        "status": 50, "statusLabel": "已完成", "createTime": "2026-11-20T09:30:00",
+        "startTime": "2026-11-21T09:00:00", "endTime": "2026-11-23T09:00:00",
+        "rentDays": 2, "rentAmount": 518.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 518.0, "depositAmount": 3000.0, "payType": 1, "payTime": "2026-11-20T09:32:00",
+        "returnTime": "2026-11-23T09:10:00",
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-11-20T09:30:00"},
+          {"toStatus": 20, "operatorType": "USER", "reason": "支付成功", "createTime": "2026-11-20T09:32:00"},
+          {"toStatus": 30, "operatorType": "MERCHANT", "reason": "已取车", "createTime": "2026-11-21T09:05:00"},
+          {"toStatus": 40, "operatorType": "USER", "reason": "申请还车", "createTime": "2026-11-23T08:50:00"},
+          {"toStatus": 50, "operatorType": "MERCHANT", "reason": "验车完成，订单完成", "createTime": "2026-11-23T09:10:00"}
+        ]
+      },
+      {
+        "orderNo": "RO20261010083000112233", "carTitle": "大众 朗逸", "carId": 12,
+        "status": 60, "statusLabel": "已取消", "createTime": "2026-10-10T08:30:00",
+        "startTime": "2026-10-12T09:00:00", "endTime": "2026-10-13T09:00:00",
+        "rentDays": 1, "rentAmount": 189.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 189.0, "depositAmount": 2000.0, "cancelReason": "用户行程变更",
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-10-10T08:30:00"},
+          {"toStatus": 60, "operatorType": "USER", "reason": "用户取消订单", "createTime": "2026-10-10T10:00:00"}
+        ]
+      }
+    ],
+    "6": [
+      {
+        "orderNo": "RO20261217090000567890", "carTitle": "小鹏 P7", "carId": 83,
+        "status": 10, "statusLabel": "待支付", "createTime": "2026-12-17T09:00:00",
+        "startTime": "2026-12-19T09:00:00", "endTime": "2026-12-20T09:00:00",
+        "rentDays": 1, "rentAmount": 359.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 359.0, "depositAmount": 2500.0,
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-12-17T09:00:00"}
+        ]
+      },
+      {
+        "orderNo": "RO20261213101500987654", "carTitle": "特斯拉 Model 3", "carId": 31,
+        "status": 30, "statusLabel": "租用中", "createTime": "2026-12-13T10:15:00",
+        "startTime": "2026-12-13T10:15:00", "endTime": "2026-12-16T10:15:00",
+        "rentDays": 3, "rentAmount": 1197.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 1197.0, "depositAmount": 3000.0, "payType": 1, "payTime": "2026-12-13T10:16:00",
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-12-13T10:15:00"},
+          {"toStatus": 20, "operatorType": "USER", "reason": "支付成功", "createTime": "2026-12-13T10:16:00"},
+          {"toStatus": 30, "operatorType": "MERCHANT", "reason": "已取车", "createTime": "2026-12-13T10:30:00"}
+        ]
+      },
+      {
+        "orderNo": "RO20261205180000112233", "carTitle": "别克 GL8", "carId": 62,
+        "status": 50, "statusLabel": "已完成", "createTime": "2026-12-05T18:00:00",
+        "startTime": "2026-12-06T09:00:00", "endTime": "2026-12-08T09:00:00",
+        "rentDays": 2, "rentAmount": 1058.0, "insuranceAmount": 0.0, "oneWayFee": 0.0,
+        "totalAmount": 1058.0, "depositAmount": 5000.0, "payType": 1, "payTime": "2026-12-05T18:02:00",
+        "timeline": [
+          {"toStatus": 10, "operatorType": "USER", "reason": "创建订单", "createTime": "2026-12-05T18:00:00"},
+          {"toStatus": 20, "operatorType": "USER", "reason": "支付成功", "createTime": "2026-12-05T18:02:00"},
+          {"toStatus": 50, "operatorType": "MERCHANT", "reason": "订单完成", "createTime": "2026-12-08T09:20:00"}
+        ]
+      }
+    ]
+  },
+  "policies": [
+    {
+      "doc_id": 1,
+      "source": "押金规则（评测样例）",
+      "content": "租车时按车型和租期冻结押金，押金不计利息。押金在还车验车完成且无违章、无车损后解冻，并原路退回，通常需要 1–3 个工作日到账。违章押金单独冻结 2000 元，在还车后 30 天内无新增违章会解冻；如有违章，需先处理完毕。",
+      "keywords": ["押金", "解冻", "还车验车", "无违章", "无车损", "原路退", "什么时候退", "多久退", "多久", "违章押金", "冻结"]
+    },
+    {
+      "doc_id": 2,
+      "source": "退改规则（评测样例）",
+      "content": "取车前 24 小时以上可以免费取消；距取车不足 24 小时取消，收取订单租金的 30% 作为违约金。提前还车按实际租期结算，已支付租金多退少补。逾期还车按日租金标准收取违约金，不足 4 小时按半天计，超过 4 小时按一天计。",
+      "keywords": ["提前还车", "逾期还车", "取消", "违约金", "退改", "多退少补", "实际租期", "改期", "提前还", "逾期", "取车前"]
+    },
+    {
+      "doc_id": 3,
+      "source": "保险与理赔（评测样例）",
+      "content": "基础保险包含交强险、车辆损失险和第三者责任险。发生事故应在 24 小时内拨打平台客服电话并报警，不要私自维修。基础保险有 1500 元绝对免赔额；升级不计免赔服务后，车辆损失部分免赔额为 0，但玻璃单独破碎和轮胎损失不在保障范围。",
+      "keywords": ["保险", "理赔", "免赔", "刮", "事故", "轮胎", "玻璃", "车损", "赔偿"]
+    },
+    {
+      "doc_id": 4,
+      "source": "取还车注意事项（评测样例）",
+      "content": "取车需携带有效身份证件、驾驶证和本人银行卡。还车时油量需与取车时一致；燃油车油量不足按 1.5 元/公里补收油费，纯电车电量低于 20% 需补收充电服务费 80 元。车内严重污染或异味可能收取 200 元清洁费。",
+      "keywords": ["油量", "油费", "还车", "电量", "清洁费", "取还车", "取车需", "身份证"]
+    },
+    {
+      "doc_id": 5,
+      "source": "驾驶员与年龄限制（评测样例）",
+      "content": "驾驶员须年满 21 周岁且持有效驾驶证满 1 年。22 周岁以下或驾龄不足 3 年的驾驶员需购买青年驾驶员服务，费用为 50 元/天。",
+      "keywords": ["周岁", "年龄", "驾龄", "青年驾驶员", "驾驶证", "驾照", "岁"]
+    },
+    {
+      "doc_id": 6,
+      "source": "异地还车（评测样例）",
+      "content": "支持异地还车的网点会在车辆详情页标注，异地还车费固定 100 元/单。是否支持异地还车，以取车门店是否开通异地还车服务为准。",
+      "keywords": ["异地还车", "异地", "还车费", "不同城市", "另一城市"]
+    },
+    {
+      "doc_id": 7,
+      "source": "发票与报销（评测样例）",
+      "content": "订单完成后可在订单详情页申请电子发票，开票金额为实付租金和保险费，押金不计入发票金额。发票通常在申请后 3 个工作日内开具并发送到预留邮箱。",
+      "keywords": ["发票", "开票", "报销", "抬头"]
+    },
+    {
+      "doc_id": 8,
+      "source": "超时未支付（评测样例）",
+      "content": "下单后需在 30 分钟内完成支付，超时订单自动取消并释放车辆档期。优惠券在订单取消后自动退回账户，有效期不变。",
+      "keywords": ["未支付", "超时", "不支付", "支付超时", "30 分钟", "优惠券"]
+    }
+  ]
+}

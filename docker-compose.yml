@@ -1,0 +1,196 @@
+# 汽车租赁平台 Go 重写版 · 完整栈（随模块推进逐步加入 ai-service / frontend / milvus）
+# 用法：
+#   python scripts/bootstrap_env.py
+#   docker compose up -d --build
+# 本地开发（暴露调试端口 + 测试库）：docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+name: car-rental-go
+
+services:
+  mysql:
+    image: docker.m.daocloud.io/library/mysql@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+    container_name: car-rental-go-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
+      MYSQL_USER: ${DB_USERNAME:-car_app}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
+      MYSQL_DATABASE: car_rental
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_general_ci
+    # 仅容器网络可达；本地调试端口见 docker-compose.dev.yml
+    expose:
+      - "3306"
+    volumes:
+      - ./docker-data/mysql:/var/lib/mysql
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      # mysqladmin ping 在认证失败时也可能退出 0；用已认证的实际查询判定可用性
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql -h 127.0.0.1 -u root -Nse 'SELECT 1' car_rental | grep -qx 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  redis:
+    # 新栈不再依赖 RediSearch：普通 redis 7 即可
+    image: docker.m.daocloud.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    container_name: car-rental-go-redis
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
+    # 数组形式避免密码中的特殊字符被 shell 重新解释
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}"]
+    expose:
+      - "6379"
+    volumes:
+      - ./docker-data/redis:/data
+    healthcheck:
+      # REDISCLI_AUTH 不会把密码放进进程命令行
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  milvus:
+    # 单容器 standalone：内嵌 etcd + 本地存储，不发布宿主机端口
+    image: docker.m.daocloud.io/milvusdb/milvus@sha256:13bb2bff4b20598e860ee95ad1f42a167d20f50d9acc9718b09bf34792bb8f10
+    container_name: car-rental-go-milvus
+    restart: unless-stopped
+    command: ["milvus", "run", "standalone"]
+    environment:
+      DEPLOY_MODE: STANDALONE
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      COMMON_STORAGETYPE: local
+      TZ: Asia/Shanghai
+    expose:
+      - "19530"
+    volumes:
+      - ./docker-data/milvus:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9091/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  backend:
+    build: ./backend
+    container_name: car-rental-go-backend
+    restart: unless-stopped
+    environment: &backend-env
+      SERVER_PORT: "8080"
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: car_rental
+      DB_USERNAME: ${DB_USERNAME:-car_app}
+      DB_PASSWORD: ${DB_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
+      # 本地 Compose 默认 local-demo（仍强制随机密钥）；对外部署必须改为 prod + production
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local-demo}
+      APP_ENV: ${APP_ENV:-local-demo}
+      # 两个密钥没有默认值：未在 .env 提供时 compose 直接报错
+      APP_JWT_SECRET: ${APP_JWT_SECRET:?APP_JWT_SECRET 未配置，请复制 .env.example 为 .env 并替换为随机值}
+      APP_INTERNAL_SECRET: ${APP_INTERNAL_SECRET:?APP_INTERNAL_SECRET 未配置，请复制 .env.example 为 .env 并替换为随机值}
+      DEMO_ACCOUNTS_ENABLED: ${DEMO_ACCOUNTS_ENABLED:-false}
+      DEMO_ACCOUNT_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:*,http://127.0.0.1:*}
+      SWAGGER_ENABLED: "false"
+      # 合同 PDF、检查照片等本地文件存储目录（后续模块使用；启动时创建）
+      STORAGE_LOCAL_DIR: /app/data/uploads
+      TZ: Asia/Shanghai
+      AI_BASE_URL: ${AI_BASE_URL:-http://ai-service:8000}
+      AI_MODEL_NAME: ${AI_MODEL_NAME:-deepseek-chat}
+      AI_INDEX_TIMEOUT_SECONDS: ${AI_INDEX_TIMEOUT_SECONDS:-600}
+      AI_REBUILD_TIMEOUT_SECONDS: ${AI_REBUILD_TIMEOUT_SECONDS:-900}
+      AI_KB_FILE_MAX_BYTES: ${AI_KB_FILE_MAX_BYTES:-8388608}
+    expose:
+      - "8080"
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # /api/health 会检查 MySQL 与 Redis，只有依赖恢复后才标记 healthy
+    healthcheck:
+      test: ["CMD", "/app/api", "--healthcheck"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 45s
+
+  worker:
+    build: ./backend
+    entrypoint: ["/app/worker"]
+    container_name: car-rental-go-worker
+    restart: unless-stopped
+    environment: *backend-env
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  ai-service:
+    build: ./ai-service
+    container_name: car-rental-go-ai
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-local-demo}
+      INTERNAL_JWT_SECRET: ${APP_INTERNAL_SECRET:?APP_INTERNAL_SECRET 未配置，请复制 .env.example 为 .env 并替换为随机值}
+      INTERNAL_JWT_AUD: ai
+      BACKEND_BASE_URL: http://backend:8080
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      AI_MODEL_NAME: ${AI_MODEL_NAME:-deepseek-chat}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com}
+      AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-text-embedding-v3}
+      AI_EMBEDDING_DIM: ${AI_EMBEDDING_DIM:-1024}
+      AI_RERANK_MODEL: ${AI_RERANK_MODEL:-qwen3-rerank}
+      MILVUS_URI: http://milvus:19530
+      MILVUS_TOKEN: ${MILVUS_TOKEN:-}
+      MILVUS_COLLECTION: ${MILVUS_COLLECTION:-kb_chunks}
+      MILVUS_ALIAS: ${MILVUS_ALIAS:-kb_active}
+      AI_RAG_GRADE_ENABLED: ${AI_RAG_GRADE_ENABLED:-true}
+      AI_RAG_RERANK_ENABLED: ${AI_RAG_RERANK_ENABLED:-true}
+      AI_GROUNDEDNESS_ENABLED: ${AI_GROUNDEDNESS_ENABLED:-true}
+      AI_WEB_SEARCH_ENABLED: ${AI_WEB_SEARCH_ENABLED:-false}
+      AI_WEB_SEARCH_PROVIDER: ${AI_WEB_SEARCH_PROVIDER:-none}
+      AI_WEB_SEARCH_API_KEY: ${AI_WEB_SEARCH_API_KEY:-}
+      KB_FILE_MAX_BYTES: ${AI_KB_FILE_MAX_BYTES:-8388608}
+      TZ: Asia/Shanghai
+    expose:
+      - "8000"
+    depends_on:
+      backend:
+        condition: service_started
+      milvus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "/usr/local/bin/docker-healthcheck.py"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  frontend:
+    build: ./frontend
+    container_name: car-rental-go-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8090}:8080"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  # 合同 PDF / 检查照片 / 知识库源文件（命名卷由 Docker 管理所有者，容器用户 app 可写）
+  uploads:

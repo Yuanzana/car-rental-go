@@ -1,0 +1,24 @@
+# 本地环境与密钥（由 scripts/bootstrap_env.py 生成，不要提交）
+.env
+
+# 运行数据目录
+docker-data/
+backend/data/
+
+# 构建产物与日志
+backend/bin/
+*.log
+*.exe
+*.test
+
+# 编辑器 / 系统
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+frontend/node_modules/
+frontend/dist/
+ai-service/.venv/
+ai-service/.pytest_cache/
+ai-service/**/__pycache__/
+**/*.pyc

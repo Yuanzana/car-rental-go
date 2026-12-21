@@ -1,0 +1,5178 @@
+openapi: 3.0.3
+info:
+  title: car-rental-go API
+  version: 0.1.0
+  description: |
+    汽车租赁平台 Go 重写版接口契约。按模块逐步补齐：当前包含模块 01（认证与安全）、02（公共数据）、03（车辆）、04（收藏）、05（预约）、06（推荐）、07（评价）、08（订单）、09（钱包）、10（会员与优惠券）、11（费用规则）、13（取还车检查）。
+    统一响应包、错误码与 HTTP 状态的约定见设计文档 00 号。
+servers:
+  - url: http://localhost:8090
+    description: 新栈宿主机入口（最终形态由 Nginx 提供，后端容器内部端口 8080）
+tags:
+  - name: auth
+    description: 认证与安全（模块 01）
+  - name: public
+    description: 公共数据（模块 02）
+  - name: car
+    description: 车辆（模块 03）
+  - name: favorite
+    description: 收藏（模块 04）
+  - name: appointment
+    description: 预约（模块 05）
+  - name: recommend
+    description: 推荐（模块 06）
+  - name: review
+    description: 评价（模块 07）
+  - name: orders
+    description: 订单（模块 08）
+  - name: wallet
+    description: 钱包（模块 09）
+  - name: benefits
+    description: 会员与优惠券（模块 10）
+  - name: fee-rules
+    description: 费用规则（模块 11）
+  - name: inspection
+    description: 取还车检查（模块 13）
+  - name: contracts
+    description: 合同（模块 12）
+  - name: merchant
+    description: 车商端（模块 14）
+  - name: admin
+    description: 管理端与知识库管理（模块 15 / 19）
+  - name: ai
+    description: AI 网关（模块 16）
+  - name: internal
+    description: 内部接口（模块 16 / 19）
+paths:
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: 登录
+      description: 校验用户名/口令，签发用户 JWT；用户名或口令错误等业务拒绝返回 HTTP 200 + code=5001。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginReq'
+      responses:
+        '200':
+          description: 成功（code=0）或业务失败（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/TokenResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/auth/register:
+    post:
+      tags: [auth]
+      summary: 注册并自动登录
+      description: 注册租客账号、初始化钱包并返回用户 JWT；并发重名由唯一键 uk_username 兜底。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterReq'
+      responses:
+        '200':
+          description: 成功（code=0）或业务失败（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/TokenResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/auth/me:
+    get:
+      tags: [auth]
+      summary: 当前登录用户资料
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 当前用户资料；未登录/令牌失效为 401（带 data:null）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/health:
+    get:
+      tags: [public]
+      summary: 依赖健康检查
+      description: 探测 MySQL（SELECT 1）与 Redis（PING）；两项都 UP 返回 200 code=0，否则 503 code=503 且 data 仍完整返回。
+      responses:
+        '200':
+          description: 依赖可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: 依赖不可用（code=503，msg=依赖不可用）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+  /api/public/config:
+    get:
+      tags: [public]
+      summary: 公开系统配置
+      responses:
+        '200':
+          description: 键值对象（只含 encrypted=0 的配置项，值为字符串，NULL 输出空串）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigResponse'
+  /api/public/brands:
+    get:
+      tags: [public]
+      summary: 车辆品牌列表
+      responses:
+        '200':
+          description: 按 sort ASC, id ASC 排序
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code:
+                    type: integer
+                  msg:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Brand'
+  /api/public/stores:
+    get:
+      tags: [public]
+      summary: 营业中的网点
+      parameters:
+        - name: cityCode
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 城市编码；缺失或空串时不按城市过滤
+      responses:
+        '200':
+          description: 仅 status=1 的网点，按 id ASC 排序；无数据时 data 为 []
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code:
+                    type: integer
+                  msg:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Store'
+  /api/public/insurance:
+    get:
+      tags: [public]
+      summary: 上架的保险套餐
+      responses:
+        '200':
+          description: 仅 status=1 的套餐，按 sort ASC, id ASC 排序
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code:
+                    type: integer
+                  msg:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InsurancePackage'
+  /api/public/regions:
+    get:
+      tags: [public]
+      summary: 省市两级地区数据
+      responses:
+        '200':
+          description: 34 个省级条目（含 346 个市级条目），启动时从内嵌 regions.json 读入内存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code:
+                    type: integer
+                  msg:
+                    type: string
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Region'
+  /api/cars:
+    get:
+      tags: [car]
+      summary: 车辆搜索（分页）
+      description: 只返回 deleted=0 AND status=1 AND audit_status=1 的车辆；带租期时排除区间 [startDate, endDate) 内存在非可租日历记录的车辆（同日取还结束日按 startDate+1）。空串查询参数按未传处理。
+      parameters:
+        - name: cityCode
+          in: query
+          schema: {type: string}
+        - name: category
+          in: query
+          schema: {type: integer}
+        - name: brandId
+          in: query
+          schema: {type: integer, format: int64}
+        - name: gearbox
+          in: query
+          schema: {type: integer}
+        - name: energy
+          in: query
+          schema: {type: integer}
+        - name: minPrice
+          in: query
+          schema: {type: number}
+          description: 日租金下限（c.day_price >= minPrice）
+        - name: maxPrice
+          in: query
+          schema: {type: number}
+          description: 日租金上限（c.day_price <= maxPrice）
+        - name: seats
+          in: query
+          schema: {type: integer}
+          description: 最少座位数（c.seat_num >= seats）
+        - name: keyword
+          in: query
+          schema: {type: string}
+          description: 标题模糊匹配；% 与 _ 不转义
+        - name: sort
+          in: query
+          schema: {type: string}
+          description: 白名单 price,asc / price,desc / score,desc；其他值静默回落默认 rent_count DESC, id DESC
+        - name: startDate
+          in: query
+          schema: {type: string, format: date}
+        - name: endDate
+          in: query
+          schema: {type: string, format: date}
+        - name: page
+          in: query
+          schema: {type: integer, default: 1}
+          description: 小于 1 按 1 处理
+        - name: size
+          in: query
+          schema: {type: integer, default: 10}
+          description: 小于 1 或大于 50 重置为 10
+      responses:
+        '200':
+          description: 分页结果；records 空时为 []
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CarSearchResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/cars/{id}:
+    get:
+      tags: [car]
+      summary: 车辆公开详情
+      description: 公开可见口径与搜索一致；可选携带用户 JWT，有效登录时追加一条 user_behavior(view, 1.00) 埋点，令牌无效按游客处理且仍返回 200。响应不含车牌。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 车辆详情（code=0）或业务拒绝“车辆不存在”（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CarDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/cars/{id}/calendar:
+    get:
+      tags: [car]
+      summary: 车辆价格日历
+      description: 先确认车辆公开可见再校验日期区间；区间两端包含，to 默认为 from+29 天，to-from 最多 90 天（最多 91 天）。没有日历记录的日期输出 status=0、price=车辆日租金；记录 price 为 NULL 时同样回落日租金。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: from
+          in: query
+          schema: {type: string, format: date}
+          description: 开始日，默认进程时区的今天
+        - name: to
+          in: query
+          schema: {type: string, format: date}
+          description: 结束日（包含），默认 from+29 天
+      responses:
+        '200':
+          description: 每日日历数组（code=0）或业务拒绝（code=5001：车辆不存在 / 结束日期不能早于开始日期 / 查询区间不能超过 90 天）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CalendarResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/cars/{id}/similar:
+    get:
+      tags: [recommend]
+      summary: 相似车辆（路径参数形式，与 /api/recommend/similar 等价）
+      description: 公开。路径 id 必填；其余行为与 /api/recommend/similar 完全一致。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 4}
+          description: 夹到 1–8
+      responses:
+        '200':
+          description: 车辆卡片数组（code=0）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/cars/{id}/reviews:
+    get:
+      tags: [review]
+      summary: 某辆车的评价列表（分页，公开）
+      description: 车辆不存在或不可公开访问（删除/下架/未审核）时返回空页；只返回 status=1 的评价，按评价 id 倒序。page 小于 1 按 1，size 夹到 1–50。用户无昵称时 nickname 为“用户{id}”；content/images/reply 为 NULL 时省略键。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+        - name: page
+          in: query
+          schema: {type: integer, default: 1}
+        - name: size
+          in: query
+          schema: {type: integer, default: 10}
+      responses:
+        '200':
+          description: 分页评价（code=0）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/orders/{orderNo}/review:
+    post:
+      tags: [review]
+      summary: 对已完成订单提交评价（登录，一单一评）
+      description: |
+        事务内先锁订单行再锁车辆行；订单不存在或不属于当前用户报“订单不存在”，订单状态不是 50 报“订单完成后才能评价”，
+        车辆不存在报“车辆不存在”，已有评价或唯一键冲突报“该订单已评价”。
+        插入 status=1 的评价后由数据库聚合重算 car.score（ROUND(AVG(score),1)，无评价回落 5.0），提交不写行为埋点、不改订单状态。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewSubmitReq'
+      responses:
+        '200':
+          description: 提交成功（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ReviewSubmitResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/favorites/{carId}:
+    post:
+      tags: [favorite]
+      summary: 收藏 / 取消收藏（切换语义）
+      description: 已收藏则取消并返回 favorited=false；未收藏则 INSERT IGNORE 收藏并返回 favorited=true，同时写一条 user_behavior(behavior="favorite", weight=3)。整体在事务内；唯一键 (user_id, car_id) 防止重复行。车辆不存在或已逻辑删除返回 code=5001 车辆不存在（HTTP 200）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: carId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 切换结果（code=0）或业务拒绝“车辆不存在”（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/FavoriteToggleResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/favorites:
+    get:
+      tags: [favorite]
+      summary: 我的收藏列表
+      description: 按 favorite.id DESC 排序，排除已逻辑删除的车辆；无收藏时 data 为 []。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 收藏列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/favorites/{carId}/status:
+    get:
+      tags: [favorite]
+      summary: 车辆收藏状态
+      description: 只查收藏关系，不校验车辆是否存在（不存在的车辆返回 favorited=false）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: carId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 是否已收藏
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteToggleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/appointments:
+    post:
+      tags: [appointment]
+      summary: 创建预约（到店看车 / 上门试驾）
+      description: 整体在一个事务里按固定顺序校验：预约时间晚于当前时间 → SELECT ... FOR UPDATE 锁车辆行 → 车辆存在且未删除 → 上架且审核通过 → 同车前后 1 小时内无待确认/已确认预约 → 类型 1/2（缺省 1）→ 网点属于该车商且营业中（缺省取车辆所属网点）→ 插入(status=0) → 写 user_behavior(behavior="appointment", weight=2)。防并发重复预约完全依赖车辆行锁。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AppointmentCreateReq'
+      responses:
+        '200':
+          description: 创建成功（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/AppointmentCreateResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/appointments/my:
+    get:
+      tags: [appointment]
+      summary: 我的预约
+      description: 返回当前用户的全部预约，按 appointment.id DESC 排序；不分页。storeId/storeName/coverImg/remark 可为 null。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 预约列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AppointmentListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/appointments/{id}/cancel:
+    put:
+      tags: [appointment]
+      summary: 取消预约
+      description: 条件更新 SET status=3 WHERE id=? AND user_id=? AND status IN (0,1)；影响 0 行（不存在、非本人、已处理）统一返回 code=5001 预约不存在或已处理。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 取消成功（code=0，无 data）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SimpleOKResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/recommend/home:
+    get:
+      tags: [recommend]
+      summary: 首页推荐（基于用户的协同过滤，数据不足退回热门）
+      description: |
+        登录用户。limit 缺省 6，夹到 1–12；cityCode 只作用于热门兜底查询（与原实现一致，协同过滤分支不按城市过滤）。
+        协同过滤：相似度 = Σ 我在共同行为车辆上的权重（单车累计权重上限 50，相似度累加后也封顶 50）；
+        分数 = Σ 相似度 × 相似用户对该车权重，只给“我没有行为过的车”打分；输出分四舍五入到 4 位小数并封顶 9999，并列按 carId 升序。
+        算不出（无行为 / 无相似用户 / 无候选 / 查询失败）回退热门：先排除我有过行为的车，排除后为空则不排除。
+        协同过滤分支把 score 覆盖为推荐分（Java Double 形态，如 37.25、3.0），reason=和你口味相近的用户也在看；
+        热门分支 score 为车辆评分（一位小数），reason=近期热门车型。
+        协同过滤成功时在独立事务内重写 recommend_result 缓存（先删后插），失败只记日志不影响响应。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cityCode
+          in: query
+          schema: {type: string}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 6}
+          description: 夹到 1–12
+      responses:
+        '200':
+          description: 车辆卡片数组（code=0）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/recommend/similar:
+    get:
+      tags: [recommend]
+      summary: 相似车辆
+      description: |
+        公开。carId 必填（Long）；limit 缺省 4，夹到 1–8。
+        优先返回同类别、日租金最接近的车（价格差升序、rent_count DESC）；同类别无候选时退回全库价格最近
+        （价格差升序、rent_count DESC、id DESC）；始终排除参照车辆自己，且只含上架且审核通过的车；参照车辆不存在返回 []。
+        卡片不含 reason，score 为车辆评分。
+      parameters:
+        - name: carId
+          in: query
+          required: true
+          schema: {type: integer, format: int64}
+        - name: limit
+          in: query
+          schema: {type: integer, default: 4}
+          description: 夹到 1–8
+      responses:
+        '200':
+          description: 车辆卡片数组（code=0）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/orders/preview:
+    post:
+      tags: [orders]
+      summary: 订单试算
+      description: 公开接口（可选用户 JWT，有效登录才叠加会员折扣与优惠券）。只算钱，不写库、不占档期、不校验档期可订性。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreateReq'
+      responses:
+        '200':
+          description: 试算结果（code=0）或业务拒绝（code=5001：车辆不可租 / 保险套餐不存在 / 优惠券相关 / 异地还车费规则未配置）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderPreviewResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /api/orders:
+    post:
+      tags: [orders]
+      summary: 下单
+      description: 登录 + 必填请求头 Idempotency-Key。单事务完成锁用户、幂等检查、未支付订单上限、计价、占位、锁券、时间线与幂等记录。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCreateReq'
+      responses:
+        '200':
+          description: 订单详情（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一用户同一 Idempotency-Key 但请求参数不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/orders/my:
+    get:
+      tags: [orders]
+      summary: 我的订单（最近 N 条，非分页）
+      description: 按下单先后倒序；status 为空看全部；limit 缺省 20，小于 1 按 1、大于 50 按 50。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema: {type: integer, format: int32}
+          description: 订单状态码；空串等同未传
+        - name: limit
+          in: query
+          schema: {type: integer, format: int32, default: 20}
+          description: 返回条数，夹到 1–50
+      responses:
+        '200':
+          description: 订单实体数组（不含 statusLabel/timeline）；无数据时为 []
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}:
+    get:
+      tags: [orders]
+      summary: 订单详情
+      description: 仅订单本人可见；不存在或不属于当前用户统一返回 code=5001 订单不存在。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 订单详情（code=0）或业务拒绝（code=5001 订单不存在）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}/pay:
+    post:
+      tags: [orders]
+      summary: 支付订单（钱包余额）
+      description: 登录 + 本人订单 + Idempotency-Key。请求体可省略（缺省 payType=1；{} 或 payType=null 视为 0）。仅状态 10 可支付，扣租金并冻结押金，档期 2→1。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderPayReq'
+      responses:
+        '200':
+          description: 订单详情（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一订单同一 Idempotency-Key 但 payType 不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/orders/{orderNo}/cancel:
+    put:
+      tags: [orders]
+      summary: 取消订单
+      description: 登录 + 本人订单 + Idempotency-Key。待支付(10)直接关闭 → 60；待取车(20)按阶梯收手续费后退租金、解冻押金 → 80。请求体可省略。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderCancelReq'
+      responses:
+        '200':
+          description: 订单详情（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一订单同一 Idempotency-Key 但取消原因不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/orders/{orderNo}/change-time:
+    put:
+      tags: [orders]
+      summary: 订单改期
+      description: 登录 + 本人订单 + Idempotency-Key。仅待支付/待取车订单可改；释放旧档期并锁定新档期，按当前价格与权益重算，收改期服务费；已支付订单自动补退差额；原合同作废。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderChangeTimeReq'
+      responses:
+        '200':
+          description: 订单详情（code=0）或业务拒绝（code=5001）；正常改期带 idempotentReplay=false，无变化另带 unchanged=true
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一订单同一 Idempotency-Key 但新起止时间不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/orders/{orderNo}/renew:
+    put:
+      tags: [orders]
+      summary: 订单续租
+      description: 登录 + 本人订单 + Idempotency-Key。仅待取车(20)/租用中(30)可续；只为新增占用日计费并从钱包扣款，原合同作废。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderRenewReq'
+      responses:
+        '200':
+          description: 订单详情（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一订单同一 Idempotency-Key 但新还车时间不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/orders/{orderNo}/renew/preview:
+    post:
+      tags: [orders]
+      summary: 续租试算
+      description: 登录 + 本人订单；只读，不需要 Idempotency-Key。与续租共用校验与计价，并给出新增日期当前是否可订（不可订不是错误）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrderRenewReq'
+      responses:
+        '200':
+          description: 续租试算（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OrderRenewPreviewResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/wallet:
+    get:
+      tags: [wallet]
+      summary: 我的钱包余额
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 可用余额与冻结金额
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletBalanceResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/wallet/flows:
+    get:
+      tags: [wallet]
+      summary: 钱包流水
+      description: 按时间倒序（id DESC）；limit 缺省 20，夹到 1–50。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema: {type: integer, format: int32, default: 20}
+      responses:
+        '200':
+          description: 流水数组；无数据时为 []
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletFlowListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/wallet/recharge:
+    post:
+      tags: [wallet]
+      summary: 模拟充值
+      description: 登录 + 必填请求头 Idempotency-Key；请求体可省略（金额缺失或 ≤0 返回 5001 金额必须大于 0）。同 key 同金额重放返回当前钱包，不同金额/类型 409。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletAmountReq'
+      responses:
+        '200':
+          description: 当前钱包（code=0）或业务拒绝（code=5001 金额必须大于 0）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/WalletBalanceResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一用户同一 Idempotency-Key 但金额或请求类型不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/wallet/withdraw:
+    post:
+      tags: [wallet]
+      summary: 模拟提现
+      description: 登录 + 必填请求头 Idempotency-Key；只扣可用余额（冻结不可提）。请求体可省略。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WalletAmountReq'
+      responses:
+        '200':
+          description: 当前钱包（code=0）或业务拒绝（code=5001 金额必须大于 0 / 余额不足）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/WalletBalanceResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          description: 同一用户同一 Idempotency-Key 但金额或请求类型不同（code=409）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+  /api/benefits/profile:
+    get:
+      tags: [benefits]
+      summary: 会员资料
+      description: 缺失会员行时首次访问补建 NORMAL；返回当前等级、成长值/积分、可用券数量、下一等级与等级进度。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 会员资料
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenefitProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/benefits/ledger:
+    get:
+      tags: [benefits]
+      summary: 成长值/积分流水
+      description: 最近 200 条（id DESC）；只读，不补建会员行。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 账本流水数组；无数据时为 []
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenefitLedgerResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/benefits/coupon-templates:
+    get:
+      tags: [benefits]
+      summary: 可领取优惠券模板
+      description: 仅上架模板，按 amount ASC, id ASC；含剩余库存与当前用户已领数量/是否可领。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 券模板数组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BenefitCouponTemplatesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/benefits/coupons:
+    get:
+      tags: [benefits]
+      summary: 我的优惠券
+      description: 按 expire_time ASC, id DESC；可选 status 过滤（UNUSED/USED/EXPIRED，空白看全部），有效状态按查询时刻计算（UNUSED 且已过期视为 EXPIRED）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema: {type: string, enum: [UNUSED, USED, EXPIRED]}
+      responses:
+        '200':
+          description: 优惠券数组（code=0）或业务拒绝（code=5001 优惠券状态参数不正确）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/BenefitCouponListResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/benefits/coupons/{templateId}/claim:
+    post:
+      tags: [benefits]
+      summary: 领取优惠券
+      description: 事务内锁模板行校验上架/每人限领/库存，扣减库存并生成 UNUSED 券（领取时 EnsureMember，失败整体回滚）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: templateId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 已领取的券（code=0）或业务拒绝（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/BenefitClaimResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/fee-rules:
+    get:
+      tags: [fee-rules]
+      summary: 费用规则列表（登录用户）
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 规则数组（含停用），按 rule_type, sort, id 排序
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeeRuleListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/admin/fee-rules:
+    get:
+      tags: [fee-rules]
+      summary: 费用规则列表（管理员，与 /api/fee-rules 返回一致）
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 规则数组（含停用）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FeeRuleListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/fee-rules/{id}:
+    put:
+      tags: [fee-rules]
+      summary: 修改费用规则
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FeeRuleUpdateReq'
+      responses:
+        '200':
+          description: 更新后的规则（code=0）或业务失败（code=5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/FeeRuleUpdateResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/uploads/inspection-photo:
+    post:
+      tags: [inspection]
+      summary: 上传检查照片到暂存区
+      description: 仅租客本人且订单处于租用中(30)可上传；按文件头校验 JPG/PNG/WEBP，单张 ≤ 8MB；请求体 ≤ 12MB、单文件 ≤ 10MB。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [orderNo, file]
+              properties:
+                orderNo: {type: string}
+                category: {type: string, default: OTHER, enum: [BODY, INTERIOR, DASHBOARD, ENERGY, DAMAGE, OTHER]}
+                file: {type: string, format: binary}
+      responses:
+        '200':
+          description: 上传结果（code=0）或业务/配额失败（code=4001/429/5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InspectionUploadResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/orders/{orderNo}/inspections:
+    post:
+      tags: [inspection]
+      summary: 提交还车检查单
+      description: 正常单自动通过并结算（30→40→50）；有车损或脏污的异常单转待审核（30→40→90）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InspectionSubmitReq'
+      responses:
+        '200':
+          description: 检查单详情 + abnormal/autoSettled（code=0）或业务错误（code=4001/5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InspectionSubmitResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}/inspections/latest:
+    get:
+      tags: [inspection]
+      summary: 当前订单最近一次检查单
+      description: 从未提交过时 data 为空（响应省略 data 键）。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 检查单详情或空响应
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InspectionDetailResponse'
+                  - $ref: '#/components/schemas/OkNoData'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/merchant/inspections/pending:
+    get:
+      tags: [inspection]
+      summary: 车商待审核检查单
+      description: 本车商订单下全部 PENDING 检查单，按 id 升序；账号无车商资料时返回 []。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 检查单数组
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/inspections/order/{orderNo}:
+    get:
+      tags: [inspection]
+      summary: 车商查看订单检查单历史
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 检查单数组（按 id 倒序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/inspections/{id}/review:
+    post:
+      tags: [inspection]
+      summary: 车商审核异常还车检查单
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InspectionReviewReq'
+      responses:
+        '200':
+          description: 更新后的检查单详情（code=0）或业务/参数错误（code=4001/5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InspectionDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/inspections/pending:
+    get:
+      tags: [inspection]
+      summary: 管理员查看全部待审核检查单
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 检查单数组（按 id 升序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/inspections/order/{orderNo}:
+    get:
+      tags: [inspection]
+      summary: 管理员查看订单检查单历史
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        '200':
+          description: 检查单数组（按 id 倒序）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/inspections/photos/{photoId}/file:
+    get:
+      tags: [inspection]
+      summary: 读取检查照片原图
+      description: 仅订单租客本人、所属车商或管理员可访问；成功返回二进制图片，失败返回 JSON 响应包。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: photoId
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      responses:
+        '200':
+          description: 图片二进制（成功）或 JSON 业务错误（code=4001/5001）
+          headers:
+            Content-Disposition:
+              schema: {type: string}
+              description: "inline; filename*=UTF-8''<原始文件名>"
+            Cache-Control:
+              schema: {type: string}
+              example: private, no-store
+          content:
+            image/jpeg:
+              schema: {type: string, format: binary}
+            image/png:
+              schema: {type: string, format: binary}
+            image/webp:
+              schema: {type: string, format: binary}
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/admin/inspections/{id}/review:
+    post:
+      tags: [inspection]
+      summary: 管理员审核异常还车检查单
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer, format: int64}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InspectionReviewReq'
+      responses:
+        '200':
+          description: 更新后的检查单详情（code=0）或业务/参数错误（code=4001/5001）
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InspectionDetailResponse'
+                  - $ref: '#/components/schemas/ErrorBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/orders/{orderNo}/contract:
+    get:
+      tags: [contracts]
+      summary: 当前合同（首次访问生成并归档 PDF）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/ContractResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}/contracts:
+    get:
+      tags: [contracts]
+      summary: 合同版本历史
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/ContractListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}/contracts/{contractId}/file:
+    get:
+      tags: [contracts]
+      summary: 下载合同 PDF
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: contractId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: PDF 文件
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}/contract/verify:
+    get:
+      tags: [contracts]
+      summary: 校验合同文件与签名摘要
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/ContractVerifyResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/orders/{orderNo}/contract/sign:
+    post:
+      tags: [contracts]
+      summary: 签署合同
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/ContractSignReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/ContractResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/admin/orders/{orderNo}/contracts:
+    get:
+      tags: [contracts]
+      summary: 管理端查看订单合同版本
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/ContractListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/orders/{orderNo}/contracts/{contractId}/file:
+    get:
+      tags: [contracts]
+      summary: 管理端下载合同 PDF
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: contractId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: PDF 文件
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/apply:
+    post:
+      tags: [merchant]
+      summary: 提交/重新提交入驻申请
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/MerchantApplyReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/merchant/profile:
+    get:
+      tags: [merchant]
+      summary: 我的车商资料与网点
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/MerchantProfileResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/merchant/dashboard:
+    get:
+      tags: [merchant]
+      summary: 车商工作台统计
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/MerchantDashboardResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/cars:
+    get:
+      tags: [merchant]
+      summary: 我的车辆（分页）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/MerchantCarPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [merchant]
+      summary: 发布车辆
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/MerchantCarReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/cars/{id}:
+    get:
+      tags: [merchant]
+      summary: 车辆完整信息
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [merchant]
+      summary: 编辑车辆（需重新审核）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/MerchantCarReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/cars/{id}/status:
+    put:
+      tags: [merchant]
+      summary: 上架/下架/维护
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/cars/{id}/calendar:
+    post:
+      tags: [merchant]
+      summary: 批量设置日历
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/orders:
+    get:
+      tags: [merchant]
+      summary: 车商订单列表（分页）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/MerchantOrderPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/orders/{orderNo}/pickup:
+    put:
+      tags: [merchant]
+      summary: 取车核销
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/orders/{orderNo}/return:
+    put:
+      tags: [merchant]
+      summary: 还车接口（死接口，必然返回业务错误）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/appointments:
+    get:
+      tags: [merchant]
+      summary: 预约列表（分页）
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/MerchantAppointmentPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/appointments/{id}/status:
+    put:
+      tags: [merchant]
+      summary: 处理预约
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/merchant/ai/description:
+    post:
+      tags: [merchant]
+      summary: AI 生成车辆文案
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/dashboard/overview:
+    get:
+      tags: [admin]
+      summary: 总览指标
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/dashboard/trend:
+    get:
+      tags: [admin]
+      summary: 订单与收入趋势
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: 
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/dashboard/category:
+    get:
+      tags: [admin]
+      summary: 车型分布
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: 
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/dashboard/city:
+    get:
+      tags: [admin]
+      summary: 城市分布
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: 
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/dashboard/ai:
+    get:
+      tags: [admin]
+      summary: AI 调用统计
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/merchants:
+    get:
+      tags: [admin]
+      summary: 车商列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: auditStatus
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/AdminPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/merchants/{id}/audit:
+    put:
+      tags: [admin]
+      summary: 审核车商
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminAuditReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/cars:
+    get:
+      tags: [admin]
+      summary: 车辆列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: auditStatus
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/AdminPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/cars/{id}/audit:
+    put:
+      tags: [admin]
+      summary: 审核车辆
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminAuditReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/orders:
+    get:
+      tags: [admin]
+      summary: 订单监管列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/AdminPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/orders/{orderNo}/refund:
+    put:
+      tags: [admin]
+      summary: 全额退款
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminRefundReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/OrderDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/users:
+    get:
+      tags: [admin]
+      summary: 用户列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: role
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/AdminPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/users/{id}/status:
+    put:
+      tags: [admin]
+      summary: 禁用/启用用户
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/users/{id}/password:
+    put:
+      tags: [admin]
+      summary: 重置密码
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminPasswordReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/docs:
+    get:
+      tags: [admin]
+      summary: 知识库文档列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: stage
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBDocPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin]
+      summary: 新建文本文档（异步入库）
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/KBCreateDocReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBCreatedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/docs/file:
+    post:
+      tags: [admin]
+      summary: 上传文件文档（异步入库）
+      description: multipart/form-data；file ≤ 8MB（.pdf/.docx/.md/.txt，按文件头校验），可选 title/category/version/effectiveFrom/effectiveTo。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+                title: {type: string}
+                category: {type: string}
+                version: {type: string}
+                effectiveFrom: {type: string, format: date}
+                effectiveTo: {type: string, format: date}
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KBUploadResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/docs/{docId}:
+    put:
+      tags: [admin]
+      summary: 修改文档元数据/正文
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/KBUpdateDocReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBUpdatedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/{docId}/rebuild:
+    post:
+      tags: [admin]
+      summary: 重建单篇文档
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBCreatedResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/rebuild:
+    post:
+      tags: [admin]
+      summary: 全量重建知识库
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBRebuildAllResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/search-test:
+    post:
+      tags: [admin]
+      summary: 召回测试
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/KBSearchTestReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBSearchTestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/{docId}:
+    delete:
+      tags: [admin]
+      summary: 删除文档
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBDeleteResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/jobs:
+    get:
+      tags: [admin]
+      summary: 索引任务列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [PENDING, RUNNING, SUCCESS, FAILED]
+        - name: docId
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBJobPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/jobs/{jobId}/retry:
+    post:
+      tags: [admin]
+      summary: 重试失败任务
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/evaluate:
+    post:
+      tags: [admin]
+      summary: 检索评测
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/KBEvaluateReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBEvaluateResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/kb/retrieval-logs:
+    get:
+      tags: [admin]
+      summary: 检索日志
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: webFallback
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: sessionId
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/KBRetrievalLogPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/config:
+    get:
+      tags: [admin]
+      summary: 系统配置列表
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [admin]
+      summary: 修改配置
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminConfigReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/stores:
+    get:
+      tags: [admin]
+      summary: 网点列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: page
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data:
+                    $ref: '#/components/schemas/AdminPageResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [admin]
+      summary: 新建网点
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminStoreReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/admin/stores/{id}:
+    put:
+      tags: [admin]
+      summary: 修改网点
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AdminStoreReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/ai/chat/stream:
+    post:
+      tags: [ai]
+      summary: 流式对话（SSE）
+      description: SSE 事件：meta、delta、tool、retrieval、sources、done、error；客户端断开即取消上游。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/AIChatStreamReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/ai/sessions:
+    get:
+      tags: [ai]
+      summary: 我的 AI 会话列表
+      description: 按 update_time 倒序，返回最近会话。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: []
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/ai/sessions/{sessionId}/messages:
+    get:
+      tags: [ai]
+      summary: 会话消息列表
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /api/ai/sessions/{sessionId}:
+    delete:
+      tags: [ai]
+      summary: 删除会话
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/kb/chunks:
+    get:
+      tags: [internal]
+      summary: 按 id/docId/level 取知识库分块
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: ids
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: docId
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: level
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: []
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/kb/docs/{docId}:
+    get:
+      tags: [internal]
+      summary: 知识库文档元数据
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/kb/docs/{docId}/file:
+    get:
+      tags: [internal]
+      summary: 下载知识库原始文件
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 原始文件二进制
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/kb/docs/{docId}/chunks:
+    put:
+      tags: [internal]
+      summary: 整体替换文档分块
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: docId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/InternalKBPutChunksReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/kb/jobs/{jobId}/progress:
+    post:
+      tags: [internal]
+      summary: 上报入库进度
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                type: object
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/ai/retrieval-log:
+    post:
+      tags: [internal]
+      summary: 写入检索日志
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/InternalRetrievalLogReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/cars/available:
+    get:
+      tags: [internal]
+      summary: AI 工具：可租车辆查询
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cityCode
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: startDate
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: endDate
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: brandId
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: category
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: seats
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: gearbox
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: energy
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: maxPrice
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: minPrice
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: keyword
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/cars/{id}:
+    get:
+      tags: [internal]
+      summary: AI 工具：车辆详情
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/orders:
+    get:
+      tags: [internal]
+      summary: AI 工具：我的订单
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/orders/{orderNo}:
+    get:
+      tags: [internal]
+      summary: AI 工具：订单详情
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/wallet:
+    get:
+      tags: [internal]
+      summary: AI 工具：我的钱包
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/ai/session-turn:
+    post:
+      tags: [internal]
+      summary: 写入助手回复（幂等）
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/InternalSessionTurnReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /internal/ai/tool-log:
+    post:
+      tags: [internal]
+      summary: 写入工具调用日志
+      description: 内部 JWT 鉴权（scope=kb_admin 或 chat）；Python 回调专用。
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+                $ref: '#/components/schemas/InternalToolLogReq'
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, msg, data]
+                properties:
+                  code: {type: integer, example: 0}
+                  msg: {type: string, example: ok}
+                  data: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    BadRequest:
+      description: 参数错误（code=4001）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    TooManyRequests:
+      description: 登录限流（code=429）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBody'
+    Unauthorized:
+      description: 未登录或登录已过期（code=401，过滤器链形态带 data:null）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBodyWithNullData'
+    Forbidden:
+      description: 已登录但角色无权访问（code=403，带 data:null）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorBodyWithNullData'
+  schemas:
+    LoginReq:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          description: 非空白；区分大小写
+        password:
+          type: string
+          description: 非空白；UTF-8 超过 72 字节时按口令错误处理
+    RegisterReq:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          minLength: 4
+          maxLength: 20
+          description: 非空白，4–20 个 UTF-16 代码单元
+        password:
+          type: string
+          minLength: 8
+          maxLength: 32
+          description: 非空白，8–32 位，同时包含字母和数字；UTF-8 不超过 72 字节
+        nickname:
+          type: string
+          nullable: true
+          maxLength: 50
+          description: 可空；空白时回落为 username
+        phone:
+          type: string
+          nullable: true
+          maxLength: 20
+          pattern: '^$|^1[3-9]\d{9}$'
+          description: 可空或空串；非空须为 11 位大陆手机号
+    TokenPayload:
+      type: object
+      required: [token, userId, username, role]
+      properties:
+        token:
+          type: string
+          description: 用户 JWT（HS256，载荷含 sub/username/role/tv/iat/exp，有效期 7200 秒）
+        userId:
+          type: integer
+          format: int64
+        username:
+          type: string
+        nickname:
+          type: string
+          nullable: true
+          description: 为 NULL 时不输出该键
+        role:
+          type: string
+          enum: [CUSTOMER, MERCHANT, ADMIN]
+    TokenResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        msg:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/TokenPayload'
+    MeData:
+      type: object
+      required: [id, username, role, authStatus]
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        nickname:
+          type: string
+          nullable: true
+        phone:
+          type: string
+          nullable: true
+        avatar:
+          type: string
+          nullable: true
+        role:
+          type: string
+          enum: [CUSTOMER, MERCHANT, ADMIN]
+        authStatus:
+          type: integer
+          description: 实名认证状态：0 未提交、1 待审、2 通过、3 驳回
+    MeResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        msg:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/MeData'
+    ErrorBody:
+      type: object
+      required: [code, msg]
+      properties:
+        code:
+          type: integer
+        msg:
+          type: string
+    HealthData:
+      type: object
+      required: [status, service, checks]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+        service:
+          type: string
+          example: car-rental-backend
+        checks:
+          type: object
+          required: [database, redis]
+          properties:
+            database:
+              type: string
+              enum: [UP, DOWN]
+            redis:
+              type: string
+              enum: [UP, DOWN]
+    HealthResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+          example: 0
+        msg:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/HealthData'
+    ConfigResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+        msg:
+          type: string
+        data:
+          type: object
+          additionalProperties:
+            type: string
+    Brand:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        logo:
+          type: string
+          nullable: true
+          description: 为 NULL 时不输出该键
+        initial:
+          type: string
+          nullable: true
+          description: 为 NULL 时不输出该键
+    Store:
+      type: object
+      required: [id, name, cityCode, supportReturn]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        cityCode:
+          type: string
+        address:
+          type: string
+          nullable: true
+        lng:
+          type: number
+          nullable: true
+          description: DECIMAL(10,6) 保留 6 位小数，为 NULL 时不输出该键
+        lat:
+          type: number
+          nullable: true
+          description: DECIMAL(10,6) 保留 6 位小数，为 NULL 时不输出该键
+        phone:
+          type: string
+          nullable: true
+        supportReturn:
+          type: integer
+          description: 1 支持异地还车，0 不支持
+    InsurancePackage:
+      type: object
+      required: [id, name, price]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        price:
+          type: number
+          description: DECIMAL(10,2) 保留 2 位小数，JSON 数字
+        coverage:
+          type: string
+          nullable: true
+    Region:
+      type: object
+      required: [code, name, shortName, cities]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        shortName:
+          type: string
+        cities:
+          type: array
+          items:
+            $ref: '#/components/schemas/RegionCity'
+    RegionCity:
+      type: object
+      required: [code, name, shortName]
+      properties:
+        code:
+          type: string
+        name:
+          type: string
+        shortName:
+          type: string
+    ErrorBodyWithNullData:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code:
+          type: integer
+        msg:
+          type: string
+        data:
+          nullable: true
+    CarItem:
+      type: object
+      required: [id, title, dayPrice, deposit, cityCode]
+      properties:
+        id: {type: integer, format: int64}
+        title: {type: string}
+        coverImg: {type: string, nullable: true, description: 为 NULL 时省略键；空串输出 ""}
+        dayPrice: {type: number, description: DECIMAL(10,2) 两位小数 JSON 数字}
+        deposit: {type: number, description: DECIMAL(10,2) 两位小数 JSON 数字}
+        seatNum: {type: integer, nullable: true}
+        gearbox: {type: integer, nullable: true}
+        energy: {type: integer, nullable: true}
+        category: {type: integer, nullable: true}
+        tags: {type: string, nullable: true}
+        score: {type: number, nullable: true, description: DECIMAL(2,1) 一位小数 JSON 数字}
+        rentCount: {type: integer, nullable: true}
+        cityCode: {type: string}
+        storeName: {type: string, nullable: true, description: 网点不存在时为 NULL 并省略键}
+    CarSearchResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: object
+          required: [records, total, page, size]
+          properties:
+            records:
+              type: array
+              items:
+                $ref: '#/components/schemas/CarItem'
+            total: {type: integer, format: int64}
+            page: {type: integer, format: int64}
+            size: {type: integer, format: int64}
+    CarDetail:
+      type: object
+      required: [id, title, dayPrice, deposit, merchantId, storeId, cityCode]
+      properties:
+        id: {type: integer, format: int64}
+        title: {type: string}
+        coverImg: {type: string, nullable: true}
+        dayPrice: {type: number}
+        deposit: {type: number}
+        seatNum: {type: integer, nullable: true}
+        gearbox: {type: integer, nullable: true}
+        energy: {type: integer, nullable: true}
+        category: {type: integer, nullable: true}
+        tags: {type: string, nullable: true}
+        displacement: {type: string, nullable: true}
+        mileage: {type: integer, nullable: true}
+        description: {type: string, nullable: true}
+        score: {type: number, nullable: true}
+        rentCount: {type: integer, nullable: true}
+        merchantId: {type: integer, format: int64}
+        storeId: {type: integer, format: int64}
+        cityCode: {type: string}
+        brandId: {type: integer, format: int64, nullable: true}
+        seriesId: {type: integer, format: int64, nullable: true}
+        registerDate: {type: string, format: date, nullable: true}
+        insuranceExpire: {type: string, format: date, nullable: true}
+        inspectExpire: {type: string, format: date, nullable: true}
+        storeName: {type: string, nullable: true}
+        storeAddress: {type: string, nullable: true}
+      description: 不含 plateNo、status、auditStatus、auditRemark 与车图集。
+    CarDetailResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          $ref: '#/components/schemas/CarDetail'
+    CalendarDay:
+      type: object
+      required: [bizDate, status, price]
+      properties:
+        bizDate: {type: string, format: date}
+        status: {type: integer, description: 0 可租 1 已租 2 锁定 3 维护}
+        price: {type: number, description: 两位小数 JSON 数字}
+    CalendarResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalendarDay'
+    FavoriteToggleResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: object
+          required: [favorited]
+          properties:
+            favorited: {type: boolean, description: 调用之后的状态：true 已收藏，false 未收藏}
+    FavoriteItem:
+      type: object
+      required: [carId, createTime, title, dayPrice, deposit, cityCode]
+      properties:
+        carId: {type: integer, format: int64}
+        createTime: {type: string, description: "收藏时间，格式 yyyy-MM-dd'T'HH:mm:ss（无时区）", example: "2026-12-18T21:30:05"}
+        title: {type: string}
+        coverImg: {type: string, nullable: true}
+        dayPrice: {type: number, description: DECIMAL(10,2) 两位小数 JSON 数字}
+        deposit: {type: number, description: DECIMAL(10,2) 两位小数 JSON 数字}
+        seatNum: {type: integer, nullable: true}
+        category: {type: integer, nullable: true, description: 1 经济 / 2 舒适 / 3 豪华 / 4 SUV / 5 MPV / 6 新能源}
+        tags: {type: string, nullable: true}
+        score: {type: number, nullable: true, description: DECIMAL(2,1) 一位小数 JSON 数字}
+        cityCode: {type: string}
+    FavoriteListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FavoriteItem'
+    AppointmentCreateReq:
+      type: object
+      required: [carId, appointTime]
+      properties:
+        carId: {type: integer, format: int64, nullable: false}
+        storeId: {type: integer, format: int64, nullable: true, description: 缺省或 null 时取车辆所属网点}
+        appointTime: {type: string, example: "2026-12-21T14:00:00", description: "ISO 本地时间 yyyy-MM-dd'T'HH:mm:ss，必须晚于当前时间"}
+        type: {type: integer, nullable: true, description: "1 到店看车（缺省），2 上门试驾"}
+        remark: {type: string, nullable: true, maxLength: 255}
+    AppointmentCreateResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: object
+          required: [id, status]
+          properties:
+            id: {type: integer, format: int64}
+            status: {type: integer, example: 0, description: 固定为 0（待确认）}
+    AppointmentItem:
+      type: object
+      required: [id, carId, carTitle, appointTime, type, status, createTime]
+      properties:
+        id: {type: integer, format: int64}
+        carId: {type: integer, format: int64}
+        carTitle: {type: string}
+        coverImg: {type: string, nullable: true}
+        storeId: {type: integer, format: int64, nullable: true}
+        storeName: {type: string, nullable: true}
+        appointTime: {type: string, example: "2026-12-21T14:00:00"}
+        type: {type: integer, description: 1 到店看车 / 2 上门试驾}
+        status: {type: integer, description: 0 待确认 / 1 已确认 / 2 已完成 / 3 已取消}
+        remark: {type: string, nullable: true}
+        createTime: {type: string, example: "2026-12-19T20:12:33"}
+    AppointmentListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/AppointmentItem'
+    RecommendCard:
+      type: object
+      required: [id, title, dayPrice, deposit, cityCode]
+      properties:
+        id: {type: integer, format: int64}
+        title: {type: string}
+        coverImg: {type: string, nullable: true}
+        dayPrice: {type: number, description: DECIMAL(10,2) 两位小数 JSON 数字}
+        deposit: {type: number, description: DECIMAL(10,2) 两位小数 JSON 数字}
+        seatNum: {type: integer, nullable: true}
+        category: {type: integer, nullable: true, description: 1 经济 / 2 舒适 / 3 豪华 / 4 SUV / 5 MPV / 6 新能源}
+        tags: {type: string, nullable: true}
+        score:
+          type: number
+          nullable: true
+          description: 车辆评分（DECIMAL(2,1) 一位小数，如 4.8）或协同过滤推荐分（Java Double 形态，如 37.25、3.0）
+        cityCode: {type: string}
+        reason: {type: string, description: 仅首页接口返回：和你口味相近的用户也在看 / 近期热门车型}
+    RecommendListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecommendCard'
+    ReviewSubmitReq:
+      type: object
+      required: [score]
+      properties:
+        score: {type: integer, minimum: 1, maximum: 5, description: 1–5 的整数}
+        content: {type: string, maxLength: 1000, nullable: true, description: 评价内容（提交前 trim，≤1000 字）}
+        images: {type: string, maxLength: 255, nullable: true, description: 图片路径，逗号分隔}
+    ReviewSubmitResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: object
+          required: [orderNo, score, carScore]
+          properties:
+            orderNo: {type: string}
+            score: {type: integer}
+            carScore: {type: number, description: 提交后车辆最新平均分（DECIMAL(2,1)，一位小数）}
+    ReviewItem:
+      type: object
+      required: [id, score, createTime, nickname]
+      properties:
+        id: {type: integer, format: int64}
+        score: {type: integer}
+        content: {type: string, nullable: true}
+        images: {type: string, nullable: true}
+        reply: {type: string, nullable: true}
+        createTime: {type: string, example: "2026-12-18T19:02:10"}
+        nickname: {type: string}
+    ReviewListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: object
+          required: [records, total, page, size]
+          properties:
+            records:
+              type: array
+              items:
+                $ref: '#/components/schemas/ReviewItem'
+            total: {type: integer}
+            page: {type: integer}
+            size: {type: integer}
+    SimpleOKResponse:
+      type: object
+      required: [code, msg]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+    OrderCreateReq:
+      type: object
+      required: [carId, startTime, endTime]
+      properties:
+        carId: {type: integer, format: int64}
+        startTime: {type: string, format: date-time, description: "ISO 本地时间 yyyy-MM-dd'T'HH:mm[:ss]"}
+        endTime: {type: string, format: date-time}
+        insuranceId: {type: integer, format: int64, nullable: true}
+        returnStoreId: {type: integer, format: int64, nullable: true}
+        couponId: {type: integer, format: int64, nullable: true}
+    OrderPayReq:
+      type: object
+      properties:
+        payType: {type: integer, nullable: true, description: "请求体缺省时取 1；请求体存在但该字段缺省/null 取 0"}
+    OrderCancelReq:
+      type: object
+      properties:
+        reason: {type: string, maxLength: 200, nullable: true, description: "按 UTF-16 码元计数；缺省/null 写入“用户取消”，空白写入“用户取消订单”"}
+    OrderChangeTimeReq:
+      type: object
+      required: [startTime, endTime]
+      properties:
+        startTime: {type: string, format: date-time}
+        endTime: {type: string, format: date-time}
+    OrderRenewReq:
+      type: object
+      required: [endTime]
+      properties:
+        endTime: {type: string, format: date-time}
+    OrderPreview:
+      type: object
+      required: [carId, carTitle, days, dayPrice, rentAmount, insuranceAmount, oneWayFee, discountAmount,
+                 depositAmount, totalAmount, memberLevel, memberLevelName, memberDiscount, couponDiscount]
+      properties:
+        carId: {type: integer, format: int64}
+        carTitle: {type: string}
+        days: {type: integer}
+        dayPrice: {type: number}
+        rentAmount: {type: number}
+        insuranceAmount: {type: number}
+        oneWayFee: {type: number}
+        discountAmount: {type: number}
+        depositAmount: {type: number}
+        totalAmount: {type: number}
+        memberLevel: {type: string}
+        memberLevelName: {type: string}
+        memberDiscount: {type: number}
+        couponDiscount: {type: number}
+        userCouponId: {type: integer, format: int64}
+        couponName: {type: string}
+    OrderPreviewResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/OrderPreview'}
+    OrderTimelineItem:
+      type: object
+      required: [toStatus]
+      properties:
+        fromStatus: {type: integer}
+        toStatus: {type: integer}
+        operatorType: {type: string, enum: [USER, MERCHANT, ADMIN, SYSTEM]}
+        reason: {type: string}
+        createTime: {type: string, example: "2026-12-19T22:30:45"}
+    OrderDetail:
+      type: object
+      required: [orderNo, carId, storeId, startTime, endTime, rentDays, dayPrice, rentAmount, totalAmount,
+                 changeFee, cancelFee, lateFee, cleaningFee, energyFee, earlyRefund, extraFee, depositDeducted,
+                 memberDiscount, couponDiscount, status, statusLabel, timeline]
+      properties:
+        orderNo: {type: string, example: "RO20261219223045486217"}
+        carId: {type: integer, format: int64}
+        carTitle: {type: string}
+        storeId: {type: integer, format: int64}
+        returnStoreId: {type: integer, format: int64}
+        startTime: {type: string, example: "2026-12-25T10:00:00"}
+        endTime: {type: string, example: "2026-12-28T10:00:00"}
+        rentDays: {type: integer}
+        dayPrice: {type: number}
+        rentAmount: {type: number}
+        insuranceAmount: {type: number}
+        oneWayFee: {type: number}
+        discountAmount: {type: number}
+        depositAmount: {type: number}
+        totalAmount: {type: number}
+        paidAmount: {type: number}
+        changeFee: {type: number}
+        cancelFee: {type: number}
+        lateFee: {type: number}
+        cleaningFee: {type: number}
+        energyFee: {type: number}
+        earlyRefund: {type: number}
+        extraFee: {type: number}
+        depositDeducted: {type: number}
+        settledAmount: {type: number}
+        refundAmount: {type: number}
+        settledTime: {type: string}
+        settlementNote: {type: string}
+        memberLevel: {type: string}
+        memberDiscount: {type: number}
+        couponDiscount: {type: number}
+        couponName: {type: string}
+        userCouponId: {type: integer, format: int64}
+        growthEarned: {type: integer}
+        pointsEarned: {type: integer}
+        status: {type: integer, description: "10 待支付 20 待取车 30 租用中 40 待还车 50 已完成 60 已取消 70 退款中 80 已退款 90 异常"}
+        statusLabel: {type: string}
+        payTime: {type: string}
+        payType: {type: integer}
+        pickupTime: {type: string}
+        pickupMileage: {type: integer}
+        pickupEnergy: {type: integer}
+        returnTime: {type: string}
+        returnMileage: {type: integer}
+        remark: {type: string}
+        cancelReason: {type: string}
+        createTime: {type: string}
+        timeline:
+          type: array
+          items: {$ref: '#/components/schemas/OrderTimelineItem'}
+        idempotentReplay: {type: boolean}
+        unchanged: {type: boolean}
+    OrderDetailResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/OrderDetail'}
+    OrderListItem:
+      type: object
+      required: [id, orderNo, userId, merchantId, carId, storeId, startTime, endTime, rentDays, dayPrice,
+                 rentAmount, totalAmount, status]
+      properties:
+        id: {type: integer, format: int64}
+        orderNo: {type: string}
+        userId: {type: integer, format: int64}
+        merchantId: {type: integer, format: int64}
+        carId: {type: integer, format: int64}
+        carTitle: {type: string}
+        storeId: {type: integer, format: int64}
+        returnStoreId: {type: integer, format: int64}
+        startTime: {type: string}
+        endTime: {type: string}
+        rentDays: {type: integer}
+        dayPrice: {type: number}
+        rentAmount: {type: number}
+        insuranceAmount: {type: number}
+        oneWayFee: {type: number}
+        discountAmount: {type: number}
+        depositAmount: {type: number}
+        totalAmount: {type: number}
+        status: {type: integer}
+        payTime: {type: string}
+        payType: {type: integer}
+        payNo: {type: string}
+        pickupTime: {type: string}
+        pickupMileage: {type: integer}
+        pickupEnergy: {type: integer}
+        returnTime: {type: string}
+        returnMileage: {type: integer}
+        cancelReason: {type: string}
+        remark: {type: string}
+        createTime: {type: string}
+        paidAmount: {type: number}
+        changeFee: {type: number}
+        cancelFee: {type: number}
+        lateFee: {type: number}
+        earlyRefund: {type: number}
+        cleaningFee: {type: number}
+        energyFee: {type: number}
+        extraFee: {type: number}
+        depositDeducted: {type: number}
+        settledAmount: {type: number}
+        refundAmount: {type: number}
+        settledTime: {type: string}
+        settlementNote: {type: string}
+        growthEarned: {type: integer}
+        pointsEarned: {type: integer}
+        memberLevel: {type: string}
+        memberDiscount: {type: number}
+        couponDiscount: {type: number}
+        couponName: {type: string}
+        userCouponId: {type: integer, format: int64}
+        carCover: {type: string}
+        carCategory: {type: integer}
+    OrderListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/OrderListItem'}
+    OrderRenewPreview:
+      type: object
+      required: [orderNo, currentEndTime, newEndTime, dayPrice, extraDays, rentAmount, insuranceAmount, payableAmount, available]
+      properties:
+        orderNo: {type: string}
+        currentEndTime: {type: string}
+        newEndTime: {type: string, description: 原样回显请求值}
+        dayPrice: {type: number}
+        extraDays: {type: integer}
+        rentAmount: {type: number}
+        insuranceAmount: {type: number}
+        payableAmount: {type: number}
+        available: {type: boolean}
+        reason: {type: string, description: 不可订时为“续租档期已被预订，请换个还车时间”}
+    OrderRenewPreviewResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/OrderRenewPreview'}
+    WalletAmountReq:
+      type: object
+      properties:
+        amount: {type: number, description: 金额（元），必须大于 0，最多两位小数}
+    WalletBalance:
+      type: object
+      required: [balance, frozen]
+      properties:
+        balance: {type: number, description: 可用余额（两位小数）}
+        frozen: {type: number, description: 冻结金额（押金，两位小数）}
+    WalletBalanceResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/WalletBalance'}
+    WalletFlowItem:
+      type: object
+      required: [type, amount, createTime]
+      properties:
+        type: {type: integer, description: "1 充值 2 支付 3 退款 4 冻结 5 解冻 6 扣款/提现"}
+        amount: {type: number, description: 正数入账，负数出账}
+        balanceAfter: {type: number}
+        bizType: {type: string}
+        bizId: {type: integer, format: int64}
+        remark: {type: string}
+        createTime: {type: string, example: "2026-12-19T22:30:45"}
+    WalletFlowListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/WalletFlowItem'}
+    BenefitLevel:
+      type: object
+      required: [code, name, minGrowth, discountPercent, pointsMultiplier]
+      properties:
+        code: {type: string}
+        name: {type: string}
+        minGrowth: {type: integer}
+        discountPercent: {type: number}
+        pointsMultiplier: {type: number}
+        benefits: {type: string}
+    BenefitProfile:
+      type: object
+      required: [userId, levelCode, levelName, growth, points, discountPercent, pointsMultiplier, couponCount,
+                 growthToNext, levelProgress, levels]
+      properties:
+        userId: {type: integer, format: int64}
+        levelCode: {type: string}
+        levelName: {type: string}
+        growth: {type: integer}
+        points: {type: integer}
+        discountPercent: {type: number}
+        pointsMultiplier: {type: number}
+        benefits: {type: string}
+        couponCount: {type: integer}
+        nextLevel: {$ref: '#/components/schemas/BenefitLevel'}
+        levels:
+          type: array
+          items: {$ref: '#/components/schemas/BenefitLevel'}
+        growthToNext: {type: integer}
+        levelProgress: {type: integer}
+    BenefitProfileResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/BenefitProfile'}
+    BenefitLedgerItem:
+      type: object
+      required: [id, kind, changeValue, balanceAfter, bizType, bizId, createTime]
+      properties:
+        id: {type: integer, format: int64}
+        kind: {type: string, enum: [GROWTH, POINTS]}
+        changeValue: {type: integer}
+        balanceAfter: {type: integer}
+        bizType: {type: string}
+        bizId: {type: string}
+        remark: {type: string}
+        createTime: {type: string}
+    BenefitLedgerResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/BenefitLedgerItem'}
+    BenefitCouponTemplate:
+      type: object
+      required: [id, code, name, amount, minSpend, validDays, totalStock, claimedCount, remainingStock,
+                 perUserLimit, claimedByMe, canClaim]
+      properties:
+        id: {type: integer, format: int64}
+        code: {type: string}
+        name: {type: string}
+        amount: {type: number}
+        minSpend: {type: number}
+        validDays: {type: integer}
+        totalStock: {type: integer}
+        claimedCount: {type: integer}
+        remainingStock: {type: integer}
+        perUserLimit: {type: integer}
+        description: {type: string}
+        claimedByMe: {type: integer}
+        canClaim: {type: boolean}
+    BenefitCouponTemplatesResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/BenefitCouponTemplate'}
+    BenefitCoupon:
+      type: object
+      required: [id, templateId, code, name, amount, minSpend, status, receiveTime, expireTime]
+      properties:
+        id: {type: integer, format: int64}
+        templateId: {type: integer, format: int64}
+        code: {type: string}
+        name: {type: string}
+        amount: {type: number}
+        minSpend: {type: number}
+        status: {type: string, enum: [UNUSED, USED, EXPIRED]}
+        receiveTime: {type: string}
+        expireTime: {type: string}
+        useTime: {type: string}
+        orderId: {type: integer, format: int64}
+        description: {type: string}
+    BenefitCouponListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/BenefitCoupon'}
+    BenefitClaimedCoupon:
+      type: object
+      required: [id, templateId, name, amount, minSpend, status, receiveTime, expireTime]
+      properties:
+        id: {type: integer, format: int64}
+        templateId: {type: integer, format: int64}
+        name: {type: string}
+        amount: {type: number}
+        minSpend: {type: number}
+        status: {type: string}
+        receiveTime: {type: string}
+        expireTime: {type: string}
+    BenefitClaimResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/BenefitClaimedCoupon'}
+    OkNoData:
+      type: object
+      required: [code, msg]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+    FeeRuleUpdateReq:
+      type: object
+      required: [value]
+      properties:
+        value: {type: number, description: 规则值，不能为负数}
+        enabled: {type: boolean, nullable: true, description: 缺省/null 视为 true}
+        description: {type: string, nullable: true, maxLength: 255}
+    FeeRuleItem:
+      type: object
+      required: [id, ruleType, ruleCode, name, value, unit, sort, enabled]
+      properties:
+        id: {type: integer, format: int64}
+        ruleType: {type: string}
+        ruleCode: {type: string}
+        name: {type: string}
+        minValue: {type: number, nullable: true, description: 为 NULL 时不输出}
+        maxValue: {type: number, nullable: true, description: 为 NULL 时不输出}
+        value: {type: number, description: 保留两位小数}
+        unit: {type: string}
+        sort: {type: integer}
+        enabled: {type: integer, enum: [0, 1]}
+        description: {type: string, nullable: true, description: 为 NULL 时不输出}
+    FeeRuleUpdated:
+      type: object
+      required: [id, ruleType, ruleCode, name, value, unit, enabled]
+      properties:
+        id: {type: integer, format: int64}
+        ruleType: {type: string}
+        ruleCode: {type: string}
+        name: {type: string}
+        value: {type: number}
+        unit: {type: string}
+        enabled: {type: integer, enum: [0, 1]}
+        description: {type: string, nullable: true}
+    FeeRuleListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/FeeRuleItem'}
+    FeeRuleUpdateResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/FeeRuleUpdated'}
+    InspectionPhoto:
+      type: object
+      required: [id, category, originName, contentType, sizeBytes, sha256, createTime]
+      properties:
+        id: {type: integer, format: int64}
+        category: {type: string, enum: [BODY, INTERIOR, DASHBOARD, ENERGY, DAMAGE, OTHER]}
+        originName: {type: string, description: 落库固定为 photo.jpg / photo.png / photo.webp}
+        contentType: {type: string}
+        sizeBytes: {type: integer, format: int64}
+        sha256: {type: string}
+        createTime: {type: string, example: "2026-12-26T09:58:00"}
+    InspectionDetail:
+      type: object
+      required: [id, orderId, type, submitterId, mileage, energyLevel, cleanliness, damageFlag, damageAmount,
+                 photoCount, status, createTime, orderNo, orderStatus, userId, photos]
+      properties:
+        id: {type: integer, format: int64}
+        orderId: {type: integer, format: int64}
+        type: {type: string, enum: [RETURN]}
+        submitterId: {type: integer, format: int64}
+        mileage: {type: integer}
+        energyLevel: {type: integer}
+        cleanliness: {type: string, enum: [CLEAN, DIRTY]}
+        damageFlag: {type: boolean}
+        damageDesc: {type: string, nullable: true, description: 为 NULL 时不输出}
+        damageAmount: {type: number}
+        photoCount: {type: integer}
+        status: {type: string, enum: [PENDING, APPROVED, REJECTED]}
+        reviewerId: {type: integer, format: int64, nullable: true}
+        reviewRemark: {type: string, nullable: true}
+        reviewTime: {type: string, nullable: true}
+        createTime: {type: string, example: "2026-12-26T09:58:00"}
+        orderNo: {type: string}
+        orderStatus: {type: integer}
+        userId: {type: integer, format: int64}
+        photos:
+          type: array
+          items: {$ref: '#/components/schemas/InspectionPhoto'}
+        abnormal: {type: boolean, description: 仅提交接口返回}
+        autoSettled: {type: boolean, description: 仅提交接口返回}
+    InspectionPhotoReq:
+      type: object
+      required: [category, objectKey]
+      properties:
+        category: {type: string, enum: [BODY, INTERIOR, DASHBOARD, ENERGY, DAMAGE, OTHER]}
+        objectKey: {type: string}
+    InspectionSubmitReq:
+      type: object
+      required: [mileage, energyLevel, cleanliness, photos]
+      properties:
+        type: {type: string, default: RETURN, description: 目前仅支持 RETURN}
+        mileage: {type: integer, minimum: 0, maximum: 2000000}
+        energyLevel: {type: integer, minimum: 0, maximum: 100}
+        cleanliness: {type: string, enum: [CLEAN, DIRTY]}
+        damageFlag: {type: boolean, default: false}
+        damageDesc: {type: string, maxLength: 500, description: damageFlag=true 时必填}
+        photos:
+          type: array
+          minItems: 6
+          maxItems: 20
+          items: {$ref: '#/components/schemas/InspectionPhotoReq'}
+    InspectionReviewReq:
+      type: object
+      required: [approved]
+      properties:
+        approved: {type: boolean}
+        remark: {type: string, maxLength: 500, description: 驳回时必填}
+        damageAmount: {type: number, nullable: true, description: 检查单有车损且通过时必填（0–100000，最多两位小数）}
+    InspectionUploadData:
+      type: object
+      required: [objectKey, category, originName, contentType, sizeBytes, sha256]
+      properties:
+        objectKey: {type: string, example: "inspection-staging/3/2f1c9a.jpg"}
+        category: {type: string}
+        originName: {type: string}
+        contentType: {type: string}
+        sizeBytes: {type: integer, format: int64}
+        sha256: {type: string}
+    InspectionUploadResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/InspectionUploadData'}
+    InspectionDetailResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/InspectionDetail'}
+    InspectionSubmitResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/InspectionDetail'}
+    InspectionListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/InspectionDetail'}
+
+    Contract:
+      type: object
+      properties:
+        id: {type: integer, format: int64}
+        contractNo: {type: string}
+        orderId: {type: integer, format: int64}
+        userId: {type: integer, format: int64}
+        content: {type: string}
+        signName: {type: string, nullable: true}
+        signTime: {type: string, nullable: true}
+        signIp: {type: string, nullable: true}
+        status: {type: string}
+        versionNo: {type: integer}
+        fileUrl: {type: string}
+        fileSha256: {type: string}
+        signDigest: {type: string}
+        signCertSn: {type: string}
+        voidReason: {type: string, nullable: true}
+        voidTime: {type: string, nullable: true}
+        createTime: {type: string}
+    ContractResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data: {$ref: '#/components/schemas/Contract'}
+    ContractListResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: array
+          items: {$ref: '#/components/schemas/Contract'}
+    ContractVerifyResponse:
+      type: object
+      required: [code, msg, data]
+      properties:
+        code: {type: integer, example: 0}
+        msg: {type: string, example: ok}
+        data:
+          type: object
+          properties:
+            valid: {type: boolean}
+            algorithm: {type: string}
+            fileSha256: {type: string}
+            recordedSha256: {type: string}
+            signDigest: {type: string}
+            signCertSn: {type: string}
+            versionNo: {type: integer}
+            status: {type: string}
+    ContractSignReq:
+      type: object
+      required: [signName]
+      properties:
+        signName: {type: string, maxLength: 50}
+    MerchantApplyReq:
+      type: object
+      properties:
+        name: {type: string, maxLength: 100}
+        licenseNo: {type: string, maxLength: 64}
+        licenseImg: {type: string, maxLength: 255}
+        legalPerson: {type: string, maxLength: 50}
+        contactPhone: {type: string, maxLength: 20}
+        cityCode: {type: string, maxLength: 20}
+        address: {type: string, maxLength: 255}
+        intro: {type: string}
+    MerchantProfileResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: 车商资料与网点；未申请时 data 为空/ null}
+    MerchantDashboardResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object}
+    MerchantCarReq:
+      type: object
+      properties:
+        title: {type: string, maxLength: 120}
+        storeId: {type: integer, format: int64}
+        cityCode: {type: string, maxLength: 20}
+        category: {type: integer}
+        dayPrice: {type: number}
+        deposit: {type: number}
+    MerchantCarPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    MerchantOrderPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    MerchantAppointmentPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    AdminAuditReq:
+      type: object
+      required: [status]
+      properties:
+        status: {type: integer, enum: [1, 2]}
+        remark: {type: string}
+    AdminRefundReq:
+      type: object
+      properties:
+        reason: {type: string}
+    AdminPasswordReq:
+      type: object
+      properties:
+        password: {type: string, description: '6–32 位，UTF-8 ≤ 72 字节；留空自动生成 10 位随机密码'}
+    AdminConfigReq:
+      type: object
+      required: [key]
+      properties:
+        key: {type: string}
+        value: {type: string, nullable: true}
+    AdminStoreReq:
+      type: object
+      properties:
+        merchantId: {type: integer, format: int64}
+        name: {type: string}
+        cityCode: {type: string}
+        address: {type: string}
+        lng: {type: number}
+        lat: {type: number}
+        phone: {type: string}
+        openTime: {type: string}
+        closeTime: {type: string}
+        supportReturn: {type: integer, enum: [0, 1]}
+        status: {type: integer, enum: [0, 1]}
+    AdminPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    KBCreateDocReq:
+      type: object
+      properties:
+        title: {type: string, maxLength: 150}
+        category: {type: string, maxLength: 50}
+        content: {type: string, maxLength: 200000}
+        version: {type: string, maxLength: 20, default: v1}
+        format: {type: string, enum: [text, markdown], default: text}
+        effectiveFrom: {type: string, format: date}
+        effectiveTo: {type: string, format: date}
+    KBUpdateDocReq:
+      type: object
+      properties:
+        title: {type: string, maxLength: 150}
+        category: {type: string, maxLength: 50}
+        version: {type: string, maxLength: 20}
+        effectiveFrom: {type: string, format: date}
+        effectiveTo: {type: string, format: date}
+        content: {type: string, maxLength: 200000, description: 仅文本类文档可替换正文}
+    KBCreatedResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data:
+          type: object
+          properties:
+            docId: {type: integer, format: int64}
+            jobId: {type: integer, format: int64}
+            async: {type: boolean}
+    KBUpdatedResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data:
+          type: object
+          properties:
+            docId: {type: integer, format: int64}
+            jobId: {type: integer, format: int64}
+    KBUploadResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data:
+          type: object
+          properties:
+            docId: {type: integer, format: int64}
+            jobId: {type: integer, format: int64}
+            fileName: {type: string}
+            fileType: {type: string, enum: [PDF, DOCX, MD, TXT]}
+            async: {type: boolean}
+    KBRebuildAllResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data:
+          type: object
+          properties:
+            jobId: {type: integer, format: int64}
+            async: {type: boolean}
+    KBSearchTestReq:
+      type: object
+      required: [question]
+      properties:
+        question: {type: string, maxLength: 500}
+        topK: {type: integer, default: 4}
+    KBSearchTestResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{question, hits, kept, stages, contextChars}'}
+    KBEvaluateReq:
+      type: object
+      properties:
+        topK: {type: integer, default: 5}
+    KBEvaluateResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{cases, hitAtK, mrr, ndcgAtK, failures, elapsedMs}'}
+    KBDeleteResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data:
+          type: object
+          properties:
+            deleted: {type: integer}
+            vectorDeleted: {type: boolean}
+    KBDocPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    KBJobPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    KBRetrievalLogPageResponse:
+      type: object
+      properties:
+        code: {type: integer}
+        msg: {type: string}
+        data: {type: object, description: '{records, total, page, size}'}
+    AIChatStreamReq:
+      type: object
+      required: [message]
+      properties:
+        message: {type: string, maxLength: 2000}
+        sessionId: {type: string, maxLength: 64}
+        cityCode: {type: string}
+        context: {type: object}
+    InternalKBPutChunksReq:
+      type: object
+      properties:
+        revision: {type: integer, format: int64}
+        contentHash: {type: string}
+        embeddingModel: {type: string}
+        chunkerVersion: {type: string}
+        parserVersion: {type: string}
+        chunks: {type: array, items: {type: object}}
+    InternalRetrievalLogReq:
+      type: object
+      properties:
+        sessionId: {type: string}
+        requestId: {type: string}
+        question: {type: string}
+        rewrittenQueries: {type: array, items: {type: string}}
+        rewrites: {type: integer}
+        hits: {type: array, items: {type: object}}
+        keptChunkIds: {type: array, items: {type: integer}}
+        webFallback: {type: boolean}
+        webSources: {type: array, items: {type: object}}
+        grounded: {type: boolean, nullable: true}
+        timings: {type: object}
+        promptTokens: {type: integer}
+        completionTokens: {type: integer}
+        latencyMs: {type: integer}
+    InternalSessionTurnReq:
+      type: object
+      required: [sessionId, requestId, content]
+      properties:
+        sessionId: {type: string}
+        requestId: {type: string}
+        content: {type: string}
+        tokens: {type: integer}
+        elapsedMs: {type: integer}
+        summary: {type: string}
+        summaryMessageId: {type: integer}
+    InternalToolLogReq:
+      type: object
+      required: [toolName]
+      properties:
+        sessionId: {type: string}
+        toolName: {type: string}
+        args: {type: string}
+        success: {type: boolean}
+        costMs: {type: integer}
+        errorMsg: {type: string}
