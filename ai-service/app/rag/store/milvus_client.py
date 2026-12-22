@@ -6,6 +6,7 @@ RagUnavailable("向量库不可用：<原因>")，健康检查与降级不受影
 import asyncio
 import logging
 import time
+import uuid
 from typing import Any
 
 from app.core.config import settings
@@ -208,18 +209,42 @@ class MilvusStore:
 
         return await asyncio.to_thread(_do)
 
+    @staticmethod
+    def _search_sync(
+        client, collection: str, anns_field: str, data: Any, search_params: dict, limit: int
+    ):
+        return client.search(
+            collection_name=collection,
+            data=[data],
+            anns_field=anns_field,
+            search_params=search_params,
+            limit=int(limit),
+            output_fields=schema_mod.OUTPUT_FIELDS,
+        )
+
+    def _search_with_alias_retry(
+        self, client, anns_field: str, data: Any, search_params: dict, limit: int
+    ):
+        """查询当前别名集合；若期间发生重建导致旧集合被清理，按最新别名重试一次。"""
+        target = self._resolve_or_create_active_sync()
+        try:
+            return self._search_sync(client, target, anns_field, data, search_params, limit)
+        except Exception:
+            retried = self._resolve_or_create_active_sync()
+            if not retried or retried == target:
+                raise
+            return self._search_sync(client, retried, anns_field, data, search_params, limit)
+
     async def search_dense(self, vector: list[float], limit: int) -> list[dict]:
         def _do():
             client = self._get_client()
             try:
-                target = self._resolve_or_create_active_sync()
-                result = client.search(
-                    collection_name=target,
-                    data=[list(vector)],
-                    anns_field="dense",
-                    search_params={"metric_type": "COSINE", "params": {"ef": 128}},
-                    limit=int(limit),
-                    output_fields=schema_mod.OUTPUT_FIELDS,
+                result = self._search_with_alias_retry(
+                    client,
+                    "dense",
+                    list(vector),
+                    {"metric_type": "COSINE", "params": {"ef": 128}},
+                    limit,
                 )
                 rows = result[0] if result else []
                 return [self._hit_to_dict(h) for h in rows]
@@ -234,14 +259,8 @@ class MilvusStore:
         def _do():
             client = self._get_client()
             try:
-                target = self._resolve_or_create_active_sync()
-                result = client.search(
-                    collection_name=target,
-                    data=[question],
-                    anns_field="sparse",
-                    search_params={"metric_type": "BM25"},
-                    limit=int(limit),
-                    output_fields=schema_mod.OUTPUT_FIELDS,
+                result = self._search_with_alias_retry(
+                    client, "sparse", question, {"metric_type": "BM25"}, limit
                 )
                 rows = result[0] if result else []
                 return [self._hit_to_dict(h) for h in rows]
@@ -387,6 +406,19 @@ class MilvusStore:
 
         return await asyncio.to_thread(_do)
 
+    async def alias_target(self) -> str | None:
+        """当前别名指向的集合名；别名不存在或暂不可查询时返回 None（供清理旁路集合前保护生效集合）。"""
+
+        def _do():
+            try:
+                client = self._get_client()
+                return self._describe_alias_collection(client)
+            except Exception as exc:
+                log.debug("查询 Milvus 别名目标失败: %s", exc)
+                return None
+
+        return await asyncio.to_thread(_do)
+
     async def drop_collection(self, name: str) -> None:
         def _do():
             try:
@@ -421,5 +453,7 @@ def reset_store() -> None:
 
 
 def new_collection_name() -> str:
-    suffix = time.strftime("%Y%m%d_%H%M")
-    return f"{settings.milvus_collection}_{suffix}"
+    # 秒级时间戳 + 随机后缀：同一秒内的多次/并发重建也必须生成不同集合名，
+    # 否则会写入同名集合，失败清理时可能误删别名正在指向的生效集合。
+    suffix = time.strftime("%Y%m%d_%H%M%S")
+    return f"{settings.milvus_collection}_{suffix}_{uuid.uuid4().hex[:8]}"

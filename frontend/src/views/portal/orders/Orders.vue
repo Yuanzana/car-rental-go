@@ -14,12 +14,11 @@
                 :class="['status-tab', { active: statusFilter === tab.value }]"
                 @click="statusFilter = tab.value">
           {{ tab.label }}
-          <span v-if="countOf(tab.value)">{{ countOf(tab.value) }}</span>
         </button>
       </div>
 
       <div v-loading="loading" class="order-list">
-        <article v-for="row in filteredOrders" :key="row.orderNo" class="order-card">
+        <article v-for="row in orders" :key="row.orderNo" class="order-card">
           <div class="order-top">
             <span class="order-no">订单号 {{ row.orderNo }}</span>
             <el-tag size="small" :type="tagType(row.status)">{{ STATUS[row.status] || row.status }}</el-tag>
@@ -53,7 +52,7 @@
           </div>
         </article>
 
-        <el-empty v-if="!loading && !filteredOrders.length"
+        <el-empty v-if="!loading && !orders.length"
                   description="当前分类暂无订单，去首页挑选一辆车吧" />
       </div>
     </div>
@@ -73,7 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { orderApi } from '../../../api/modules/order'
@@ -126,21 +125,14 @@ function syncOrderPendingDialogs() {
 
 const fmt = (v?: string | null) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
 
-const filteredOrders = computed(() => {
-  if (statusFilter.value === 'all') return orders.value
-  return orders.value.filter((o) => o.status === statusFilter.value)
-})
-
-function countOf(value: 'all' | number) {
-  if (value === 'all') return orders.value.length
-  return orders.value.filter((o) => o.status === value).length
-}
-
 async function load() {
   const seq = ++ordersSeq
   loading.value = true
   try {
-    const data = await orderApi.my({ limit: 50 })
+    // 状态筛选交给服务端（/api/orders/my 支持 status + limit），避免只取最近 50 条再在本地过滤漏掉旧订单；
+    // 角标不再用截断后的最近 50 条做假计数。
+    const status = statusFilter.value === 'all' ? undefined : statusFilter.value
+    const data = await orderApi.my({ limit: 50, status })
     if (seq !== ordersSeq) return
     orders.value = data || []
     reconcilePendingOrders(orders.value)
@@ -152,6 +144,10 @@ async function load() {
     if (seq === ordersSeq) loading.value = false
   }
 }
+
+watch(statusFilter, () => {
+  load()
+})
 
 async function openDetail(row: OrderListItem) {
   const seq = ++detailSeq

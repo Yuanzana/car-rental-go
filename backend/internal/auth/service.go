@@ -45,6 +45,11 @@ type RateLimiter interface {
 	Reset(ctx context.Context, username string)
 }
 
+// TokenRevoker 是可选仓储能力：注销登录时递增 token_version，使已签发的用户 JWT 立即失效。
+type TokenRevoker interface {
+	RevokeTokens(ctx context.Context, userID int64) error
+}
+
 // Service 负责登录、注册与当前用户资料。
 type Service struct {
 	repo    UserStore
@@ -165,4 +170,13 @@ func (s *Service) Me(ctx context.Context, userID int64) (*MeData, error) {
 		Role:       user.Role,
 		AuthStatus: authStatus,
 	}, nil
+}
+
+// Logout 注销当前用户：递增 token_version 使已签发 JWT 在鉴权中间件处立即失效。
+// 仓储未实现 TokenRevoker 时仅清除客户端本地凭证（向后兼容）。
+func (s *Service) Logout(ctx context.Context, userID int64) error {
+	if revoker, ok := s.repo.(TokenRevoker); ok {
+		return revoker.RevokeTokens(ctx, userID)
+	}
+	return nil
 }

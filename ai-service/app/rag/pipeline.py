@@ -458,7 +458,7 @@ def build_rag_graph(ctx: PipelineContext):
         empty_stage = {"used": False, "results": []}
         if not _web_available(ctx):
             return {"web_stage": empty_stage, "web_pieces": [], "web_fallback": False}
-        if not web_budget_consume(ctx.user_id):
+        if not await asyncio.to_thread(web_budget_consume, ctx.user_id):
             log.info("外网搜索超出每日限额，跳过兜底")
             return {"web_stage": empty_stage, "web_pieces": [], "web_fallback": False}
         emit("retrieval", {"stage": "web", "message": "知识库暂未收录，正在查找网络公开资料"})

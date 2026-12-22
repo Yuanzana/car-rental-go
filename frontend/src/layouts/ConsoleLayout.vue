@@ -68,6 +68,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { authApi } from '../api/modules/auth'
 import { roleHome, useAuthStore } from '../stores/auth'
 import type { AuthUser } from '../types/models'
 
@@ -115,7 +116,12 @@ function goHome() {
   router.push(roleHome(user.value.role))
 }
 
-function logout() {
+async function logout() {
+  try {
+    await authApi.logout()
+  } catch {
+    /* 忽略网络错误，继续清除本地凭证 */
+  }
   auth.clearLogin()
   router.push('/login')
 }

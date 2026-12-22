@@ -50,8 +50,12 @@ export const useAuthStore = defineStore('auth', () => {
       nickname: data.nickname ?? '',
       role: data.role
     }
-    localStorage.setItem(TOKEN_KEY, data.token)
-    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    try {
+      localStorage.setItem(TOKEN_KEY, data.token)
+      localStorage.setItem(USER_KEY, JSON.stringify(user))
+    } catch {
+      /* 隐私模式/配额耗尽等导致 localStorage 不可写时不让登录流程崩溃 */
+    }
     currentUser.value = user
   }
 
@@ -78,7 +82,11 @@ export const useAuthStore = defineStore('auth', () => {
       nickname: data.nickname ?? old.nickname ?? '',
       role: data.role
     }
-    localStorage.setItem(USER_KEY, JSON.stringify(user))
+    try {
+      localStorage.setItem(USER_KEY, JSON.stringify(user))
+    } catch {
+      /* localStorage 不可写时仍更新内存态 */
+    }
     currentUser.value = user
     return user
   }

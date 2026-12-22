@@ -3,7 +3,9 @@ import io
 import pytest
 from docx import Document
 
+from app.core.config import settings
 from app.rag.errors import ParseError
+from app.rag.ingest import parsers
 from app.rag.ingest.parsers import (
     dispatch_parse,
     parse_docx,
@@ -111,3 +113,48 @@ def test_dispatch解析与非法UTF8():
     assert blocks[0]["paragraph"] == "纯文本内容"
     with pytest.raises(ParseError):
         dispatch_parse("DOC", data=b"old")
+
+
+def test_文本与markdown提取字数超限(monkeypatch):
+    monkeypatch.setattr(settings, "kb_max_extracted_chars", 10)
+    with pytest.raises(ParseError) as exc:
+        parse_text("这是一段超过十个字的文本内容")
+    assert "上限" in str(exc.value)
+    with pytest.raises(ParseError):
+        parse_markdown("# 标题\n这是一段超过十个字的文本内容")
+
+
+def test_docx累计提取字数超限(monkeypatch):
+    doc = Document()
+    for _ in range(5):
+        doc.add_paragraph("1234567890")
+    buf = io.BytesIO()
+    doc.save(buf)
+    monkeypatch.setattr(settings, "kb_max_extracted_chars", 20)
+    with pytest.raises(ParseError) as exc:
+        parse_docx(buf.getvalue())
+    assert "上限" in str(exc.value)
+
+
+def test_docx解压体积超限(monkeypatch):
+    doc = Document()
+    doc.add_paragraph("测试内容")
+    buf = io.BytesIO()
+    doc.save(buf)
+    monkeypatch.setattr(settings, "kb_docx_max_expanded_bytes", 10)
+    with pytest.raises(ParseError) as exc:
+        parse_docx(buf.getvalue())
+    assert "解压后体积超过上限" in str(exc.value)
+
+
+def test_pdf页数与版面提取字数上限(monkeypatch):
+    monkeypatch.setattr(settings, "kb_pdf_max_pages", 1)
+    parsers._check_pdf_page_count(1)
+    with pytest.raises(ParseError) as exc:
+        parsers._check_pdf_page_count(2)
+    assert "页数超过上限" in str(exc.value)
+    monkeypatch.setattr(settings, "kb_max_extracted_chars", 10)
+    pages = [[{"text": "这是一段明显超过十个字的正文内容", "size": 12, "block": 0}]]
+    with pytest.raises(ParseError) as exc2:
+        parse_pdf_layout(pages)
+    assert "上限" in str(exc2.value)

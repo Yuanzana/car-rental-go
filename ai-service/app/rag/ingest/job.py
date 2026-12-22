@@ -1,4 +1,5 @@
 """入库任务编排（对应 POST /v1/kb/index）。"""
+import asyncio
 import logging
 
 from app.core import backend
@@ -210,14 +211,15 @@ async def run_index_job(
             content = doc.get("content") or ""
             if not content.strip():
                 raise EmptyDocumentError("文档内容为空，无法入库")
-            blocks, full_text = dispatch_parse(
-                "TEXT", content=content, fmt=doc.get("format") or "text"
+            # 解析/分块是 CPU 密集的同步逻辑，放到线程池避免阻塞 uvicorn 事件循环。
+            blocks, full_text = await asyncio.to_thread(
+                dispatch_parse, "TEXT", content=content, fmt=doc.get("format") or "text"
             )
         else:
             data = await fetch_file(doc_id)
             if len(data) > settings.kb_file_max_bytes:
                 raise ParseError("文件不能超过 8MB")
-            blocks, full_text = dispatch_parse(file_type, data=data)
+            blocks, full_text = await asyncio.to_thread(dispatch_parse, file_type, data=data)
             if not full_text.strip():
                 raise ParseError("文档内容为空")
     except ParseError:
@@ -226,14 +228,16 @@ async def run_index_job(
         raise ParseError("文档内容为空")
 
     await _progress(job_id, "CHUNKING", 30)
-    chunks = chunk_blocks(blocks, max_child_chunks=settings.kb_max_child_chunks)
+    chunks = await asyncio.to_thread(
+        chunk_blocks, blocks, max_child_chunks=settings.kb_max_child_chunks
+    )
     children = [c for c in chunks if c["level"] == "CHILD"]
     if not children:
         raise ParseError("文档内容为空")
 
     old_children = await fetch_chunks(doc_id=doc_id, level="CHILD")
     unchanged_flags = match_unchanged(children, old_children)
-    full_hash = content_hash(full_text)
+    full_hash = await asyncio.to_thread(content_hash, full_text)
 
     payload = {
         "revision": int(doc.get("revision") or 0),
@@ -258,7 +262,9 @@ async def run_index_job(
     by_child_index = {int(c["index"]): row for c, row in matched}
     current_ids = [int(row.get("chunkId") or row.get("chunk_id") or 0) for _, row in matched]
 
-    # 内容哈希未变的分块复用原 id；若 Milvus 中缺失该向量（例如上次失败重试）则补向量化
+    # 内容哈希未变的分块复用原 id；但只有 Milvus 中确实存在对应向量时才复用。
+    # existing_ids 为空（首次失败重试 / Milvus 数据丢失 / 查询失败吞成空集）时必须重新向量化，
+    # 不能用“集合非空”作为前提，否则会跳过全部 Embedding 并让文档永久不可检索。
     existing_ids: set[int] = set()
     if hasattr(store, "existing_ids") and any(unchanged_flags):
         try:
@@ -273,7 +279,7 @@ async def run_index_job(
         row = by_child_index[int(child["index"])]
         chunk_id = int(row.get("chunkId") or row.get("chunk_id") or 0)
         reused = bool(flag)
-        if reused and existing_ids and chunk_id not in existing_ids:
+        if reused and chunk_id not in existing_ids:
             reused = False
         if not reused:
             to_embed.append((child, chunk_id))

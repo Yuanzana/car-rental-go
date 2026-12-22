@@ -43,10 +43,9 @@ import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import LoginForm from '../components/auth/LoginForm.vue'
-import { roleHome } from '../stores/auth'
 import type { TokenPayload } from '../types/models'
-import type { Role } from '../types/enums'
 import { LOGIN_IMAGE } from '../utils/images'
+import { backTo } from '../utils/loginRedirect'
 
 const router = useRouter()
 const route = useRoute()
@@ -57,14 +56,6 @@ function afterLogin(data: TokenPayload, mode: 'login' | 'register') {
   ElMessage.success(mode === 'register' ? '注册成功' : `欢迎，${data.nickname || data.username}`)
   // 直接输入地址访问需要登录的页面时，路由守卫会带上 redirect（见 router）；登录后回到那里
   router.push(backTo(route.query.redirect, data.role))
-}
-
-/** 登录后去哪：redirect（见上）只接受站内路径，避免登录链接被用来跳到外部站点 */
-function backTo(redirect: unknown, role: Role) {
-  if (typeof redirect === 'string' && /^\/(?![/\\])/.test(redirect) && !redirect.startsWith('/login')) {
-    return redirect
-  }
-  return roleHome(role)
 }
 </script>
 

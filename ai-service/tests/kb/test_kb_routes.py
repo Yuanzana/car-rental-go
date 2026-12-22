@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -108,6 +110,9 @@ class FakeRebuildStore:
         self.alias = new_name
         return old
 
+    async def alias_target(self):
+        return self.alias or self.old_alias
+
     async def drop_collection(self, name):
         self.dropped.append(name)
 
@@ -193,6 +198,55 @@ def test_B2_rebuild校验失败删除旁路集合(monkeypatch):
     assert resp.json() == {"detail": "重建校验失败：期望 2 条，实际 1 条"}
     assert store.created[0] in store.dropped
     assert store.alias is None
+
+
+def test_B2_重建集合名每次唯一():
+    from app.rag.store.milvus_client import new_collection_name
+
+    names = {new_collection_name() for _ in range(20)}
+    assert len(names) == 20
+    assert all(n.startswith(settings.milvus_collection + "_") for n in names)
+
+
+def test_B2_切换别名后进度回调失败不会删除生效集合(monkeypatch):
+    store = FakeRebuildStore()
+    patch_rebuild(monkeypatch, store)
+
+    async def failing_progress(job_id, stage, pct, message=None):
+        if pct == 100:
+            raise RuntimeError("progress callback failed")
+
+    monkeypatch.setattr(kb_routes.job_mod, "_progress", failing_progress)
+    with client_ctx() as client:
+        resp = client.post("/v1/kb/rebuild", json={"job_id": 26}, headers=headers())
+    assert resp.status_code == 503
+    assert store.alias is not None
+    # 新集合已经切为生效别名，后续异常不得把它当旁路集合删除
+    assert store.alias not in store.dropped
+    assert store.dropped == ["kb_chunks_old"]
+
+
+def test_B2_清理旁路集合时跳过别名指向的生效集合():
+    store = FakeRebuildStore()
+    store.alias = "kb_chunks_live"
+    asyncio.run(kb_routes._cleanup_staging_collection(store, "kb_chunks_live"))
+    assert store.dropped == []
+    asyncio.run(kb_routes._cleanup_staging_collection(store, "kb_chunks_staging"))
+    assert store.dropped == ["kb_chunks_staging"]
+
+
+def test_B2_并发的全量重建请求快速返回409(monkeypatch):
+    store = FakeRebuildStore()
+    patch_rebuild(monkeypatch, store)
+    asyncio.run(kb_routes._rebuild_lock.acquire())
+    try:
+        with client_ctx() as client:
+            resp = client.post("/v1/kb/rebuild", json={"job_id": 26}, headers=headers())
+    finally:
+        kb_routes._rebuild_lock.release()
+    assert resp.status_code == 409
+    assert resp.json() == {"detail": "已有知识库全量重建正在进行，请稍后重试"}
+    assert store.created == []
 
 
 def test_B2_rebuild拉取分块失败返回502(monkeypatch):

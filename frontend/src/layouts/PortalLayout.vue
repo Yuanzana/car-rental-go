@@ -118,6 +118,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
+import { authApi } from '../api/modules/auth'
 import { useAuthStore } from '../stores/auth'
 import LoginPrompt from '../components/auth/LoginPrompt.vue'
 
@@ -149,10 +150,16 @@ function onScroll() {
   scrolled.value = window.scrollY > 24
 }
 
-function onCommand(cmd: string) {
+async function onCommand(cmd: string) {
   if (cmd === 'logout') {
-    auth.clearLogin()
     mobileOpen.value = false
+    // 先让服务端递增 token_version 撤销令牌；即使请求失败也必须清除本地登录态
+    try {
+      await authApi.logout()
+    } catch {
+      /* 忽略网络错误，继续清除本地凭证 */
+    }
+    auth.clearLogin()
     router.push('/login')
     return
   }

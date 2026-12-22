@@ -326,3 +326,33 @@ func TestMe(t *testing.T) {
 		t.Fatalf("missing user error = %v", err)
 	}
 }
+
+type revokingUserStore struct {
+	*fakeUserStore
+	revokedUser int64
+	revokeErr   error
+}
+
+func (r *revokingUserStore) RevokeTokens(_ context.Context, userID int64) error {
+	r.revokedUser = userID
+	return r.revokeErr
+}
+
+func TestLogout_RevokesTokensWhenSupported(t *testing.T) {
+	store := &revokingUserStore{fakeUserStore: &fakeUserStore{}}
+	svc := NewService(store, &fakeHasher{}, &fakeTokenIssuer{}, &fakeLimiter{})
+	if err := svc.Logout(context.Background(), 42); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if store.revokedUser != 42 {
+		t.Fatalf("revoked user = %d, want 42", store.revokedUser)
+	}
+	store.revokeErr = errors.New("db down")
+	if err := svc.Logout(context.Background(), 42); err == nil || err.Error() != "db down" {
+		t.Fatalf("logout error = %v", err)
+	}
+	fallback := newTestService(&fakeUserStore{}, &fakeHasher{}, &fakeTokenIssuer{}, &fakeLimiter{})
+	if err := fallback.Logout(context.Background(), 42); err != nil {
+		t.Fatalf("fallback logout: %v", err)
+	}
+}

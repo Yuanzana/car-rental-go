@@ -17,7 +17,7 @@
       </el-tab-pane>
 
       <el-tab-pane label="注册" name="register">
-        <el-form :model="reg" label-position="top">
+        <el-form :model="reg" label-position="top" @submit.prevent="doRegister" @keyup.enter="doRegister">
           <el-form-item label="用户名（4-20 位）">
             <el-input v-model="reg.username" size="large" placeholder="设置登录用户名" />
           </el-form-item>
@@ -81,11 +81,16 @@ const doLogin = () => {
 }
 const doRegister = () => {
   if (loading.value) return
+  const username = String(reg.username || '').trim()
+  if (username.length < 4 || username.length > 20) {
+    ElMessage.warning('用户名长度需为 4-20 位')
+    return
+  }
   if (!/^(?=.*[A-Za-z])(?=.*\d).{8,32}$/.test(reg.password)) {
     ElMessage.warning('密码需为 8-32 位，且同时包含字母和数字')
     return
   }
-  submit({ ...reg }, 'register')
+  submit({ ...reg, username }, 'register')
 }
 </script>
 

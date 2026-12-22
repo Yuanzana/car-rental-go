@@ -40,7 +40,8 @@ type rateWindow struct {
 	expiresAt int64
 }
 
-// RateLimiter 对应 AiRateLimiter：按用户 + 分钟/天两个窗口计数；Redis 故障时走有界本地兜底。
+// RateLimiter 对应 AiRateLimiter：按用户 + 分钟/天两个窗口计数；
+// 生产环境（注入了 Redis）在 Redis 故障时 fail-closed，避免多副本各自兜底导致额度被放大。
 type RateLimiter struct {
 	rdb redis.UniversalClient
 	db  *sqlx.DB
@@ -71,12 +72,18 @@ func (l *RateLimiter) CheckChat(ctx context.Context, userID int64) error {
 	date := now.Format("2006-01-02")
 	minuteKey := "ai:rate:min:" + strconv.FormatInt(userID, 10) + ":" +
 		strconv.Itoa(now.Minute()) + ":" + strconv.Itoa(now.Hour()) + ":" + date
-	count := l.increment(ctx, minuteKey, 2*time.Minute)
+	count, err := l.increment(ctx, minuteKey, 2*time.Minute)
+	if err != nil {
+		return err
+	}
 	if count > chatPerMinute {
 		return httpx.TooMany("AI 助手请求过于频繁，请稍后再试")
 	}
 	dayKey := "ai:rate:day:" + strconv.FormatInt(userID, 10) + ":" + date
-	count = l.increment(ctx, dayKey, 25*time.Hour)
+	count, err = l.increment(ctx, dayKey, 25*time.Hour)
+	if err != nil {
+		return err
+	}
 	if count > l.dailyLimit(ctx) {
 		return httpx.TooMany("今日 AI 使用次数已达上限，请明天再试")
 	}
@@ -89,27 +96,35 @@ func (l *RateLimiter) CheckMerchantCopy(ctx context.Context, userID int64) error
 	date := now.Format("2006-01-02")
 	minuteKey := "ai:rate:merchant-copy:min:" + strconv.FormatInt(userID, 10) + ":" +
 		strconv.Itoa(now.Minute()) + ":" + strconv.Itoa(now.Hour()) + ":" + date
-	count := l.increment(ctx, minuteKey, 2*time.Minute)
+	count, err := l.increment(ctx, minuteKey, 2*time.Minute)
+	if err != nil {
+		return err
+	}
 	if count > merchantCopyPerMin {
 		return httpx.TooMany("AI 文案生成请求过于频繁（每分钟最多 5 次），请稍后再试")
 	}
 	dayKey := "ai:rate:merchant-copy:day:" + strconv.FormatInt(userID, 10) + ":" + date
-	count = l.increment(ctx, dayKey, 25*time.Hour)
+	count, err = l.increment(ctx, dayKey, 25*time.Hour)
+	if err != nil {
+		return err
+	}
 	if count > merchantCopyPerDay {
 		return httpx.TooMany("今日 AI 文案生成次数已达上限（每天 30 次），请明天再试")
 	}
 	return nil
 }
 
-func (l *RateLimiter) increment(ctx context.Context, key string, ttl time.Duration) int64 {
-	if l.rdb != nil {
-		n, err := rateIncrScript.Run(ctx, l.rdb, []string{key}, int64(ttl.Seconds())).Int64()
-		if err == nil {
-			return n
-		}
-		slog.Warn("Redis 限流不可用，使用本地兜底 key=" + key + ": " + err.Error())
+func (l *RateLimiter) increment(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+	if l.rdb == nil {
+		// 仅未注入 Redis 的测试场景走进程内计数；生产注入 Redis 后故障一律 fail-closed。
+		return l.fallbackIncrement(key, ttl), nil
 	}
-	return l.fallbackIncrement(key, ttl)
+	n, err := rateIncrScript.Run(ctx, l.rdb, []string{key}, int64(ttl.Seconds())).Int64()
+	if err != nil {
+		slog.Warn("Redis 限流不可用，拒绝本次请求 key=" + key + ": " + err.Error())
+		return 0, httpx.AIError("AI 服务暂时不可用，请稍后再试")
+	}
+	return n, nil
 }
 
 func (l *RateLimiter) fallbackIncrement(key string, ttl time.Duration) int64 {

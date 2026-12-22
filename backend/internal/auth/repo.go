@@ -93,6 +93,14 @@ func (r *Repo) FindAuthState(ctx context.Context, userID int64) (*httpx.AuthStat
 	return &httpx.AuthState{ID: row.ID, Status: row.Status, Role: row.Role, TokenVersion: row.TokenVersion}, nil
 }
 
+// RevokeTokens 递增 token_version，使该用户此前签发的 JWT 全部失效。
+func (r *Repo) RevokeTokens(ctx context.Context, userID int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`UPDATE sys_user SET token_version = COALESCE(token_version, 0) + 1
+		 WHERE id = ? AND deleted = 0`, userID)
+	return err
+}
+
 // CreateUserWithWallet 在单事务里插入 sys_user 并初始化钱包（INSERT IGNORE，幂等）。
 func (r *Repo) CreateUserWithWallet(ctx context.Context, u NewUser) (int64, error) {
 	var id int64

@@ -107,6 +107,7 @@ let chatToken = 0
 let loadedSessionId = ''
 let sessionsSeq = 0
 let focusSeq = 0
+let disposed = false
 
 const route = useRoute()
 
@@ -132,8 +133,10 @@ async function loadFocusCar() {
   }
 }
 
-/** 中断进行中的回复（切换会话 / 离开页面时调用） */
+/** 中断进行中的回复（切换会话 / 新建对话 / 离开页面时调用） */
 function stopStream() {
+  // 自增会话代号：任何仍在途的流式回调/历史响应立即失效，不能再写入当前状态
+  chatToken += 1
   sending.value = false
   if (streamAbort) {
     streamAbort.abort()
@@ -331,7 +334,8 @@ async function send() {
       }
       toolStatus.value = ''
     }
-    loadSessions()
+    // 组件已卸载时不再发起会话列表请求，避免卸载后的多余网络请求与状态写入
+    if (!disposed) loadSessions()
   }
 }
 
@@ -340,7 +344,13 @@ onMounted(() => {
   loadFocusCar()
 })
 watch(() => route.query.carId, loadFocusCar)
-onBeforeUnmount(stopStream)
+onBeforeUnmount(() => {
+  disposed = true
+  // 使在途的会话列表 / 车辆详情响应全部失效，再中止流式请求
+  sessionsSeq += 1
+  focusSeq += 1
+  stopStream()
+})
 </script>
 
 <style scoped>

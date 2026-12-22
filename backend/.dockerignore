@@ -1,0 +1,14 @@
+# 构建上下文只保留源码与内嵌迁移：排除本地二进制、测试、运行数据与密钥文件
+bin/
+data/
+*.exe
+*.test
+*.log
+coverage.*
+.env
+.env.*
+.git/
+.gitignore
+.idea/
+.vscode/
+**/*_test.go

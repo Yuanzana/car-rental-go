@@ -1,5 +1,7 @@
 # 本地环境与密钥（由 scripts/bootstrap_env.py 生成，不要提交）
 .env
+.env.*
+!.env.example
 
 # 运行数据目录
 docker-data/

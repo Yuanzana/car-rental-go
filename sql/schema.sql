@@ -2,6 +2,7 @@
 -- AI 智能汽车租赁系统 · 数据库脚本 (MySQL 8.0)
 -- 字符集 utf8mb4 / 引擎 InnoDB
 -- 说明：本脚本为「汽车租赁」领域模型，非房源/租房模型
+-- 引用完整性：表间引用关系由应用层事务维护（不建数据库外键），worker 的 data-integrity-check 任务定期巡检孤儿数据。
 -- ============================================================
 
 CREATE DATABASE IF NOT EXISTS car_rental
@@ -9,7 +10,6 @@ CREATE DATABASE IF NOT EXISTS car_rental
 USE car_rental;
 
 SET NAMES utf8mb4;
-SET FOREIGN_KEY_CHECKS = 0;
 
 -- ============================================================
 -- 一、系统与权限
@@ -734,7 +734,6 @@ CREATE TABLE recommend_result (
   KEY idx_user_score (user_id, score DESC)
 ) ENGINE=InnoDB COMMENT='离线推荐结果';
 
-SET FOREIGN_KEY_CHECKS = 1;
 
 -- ============================================================
 -- 八、初始化数据
@@ -783,7 +782,6 @@ INSERT INTO car (merchant_id, store_id, city_code, title, brand_id, category, pl
 
 
 -- ===== V10 已合入（新库自动执行） =====
-SET FOREIGN_KEY_CHECKS = 0;
 
 -- ---------- 1. 费用规则（规则驱动，可由管理端维护） ----------
 DROP TABLE IF EXISTS fee_rule;
@@ -999,4 +997,3 @@ CREATE TABLE service_ticket_reply (
   KEY idx_ticket_reply_ticket (ticket_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='工单沟通记录';
 
-SET FOREIGN_KEY_CHECKS = 1;

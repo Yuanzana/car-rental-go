@@ -130,52 +130,47 @@ func TestLateFee(t *testing.T) {
 		{48*time.Hour + time.Second, "600.00"},
 	}
 	for _, tc := range cases {
-		got := LateFee(rules, tc.late, daily)
-		if got.StringFixed(2) != tc.want {
-			t.Fatalf("late %v got=%s want=%s", tc.late, got.StringFixed(2), tc.want)
+		got, err := LateFee(rules, tc.late, daily)
+		if err != nil || got.StringFixed(2) != tc.want {
+			t.Fatalf("late %v got=%s err=%v want=%s", tc.late, got.StringFixed(2), err, tc.want)
 		}
 	}
 
-	// 缺规则：与 Java IllegalStateException 等价地 panic。
-	defer func() {
-		r := recover()
-		if r == nil {
-			t.Fatal("expected panic for missing late rule")
-		}
-		err, ok := r.(error)
-		if !ok || err.Error() != "缺少费用规则：LATE_GRACE_HOURS" {
-			t.Fatalf("panic = %v", r)
-		}
-	}()
-	LateFee(nil, time.Hour, daily)
+	// 缺规则：返回明确错误而非 panic。
+	if _, err := LateFee(nil, time.Hour, daily); err == nil || err.Error() != "缺少费用规则：LATE_GRACE_HOURS" {
+		t.Fatalf("missing late rule err = %v", err)
+	}
 }
 
 func TestEarlyRefund(t *testing.T) {
 	rules := seedAllRules()
-	if got := EarlyRefund(rules, 0, dec("100.00")); got.StringFixed(2) != "0.00" {
-		t.Fatalf("early refund 0 = %s", got.StringFixed(2))
+	mustEarly := func(rules []FeeRule, days int64, base decimal.Decimal) string {
+		t.Helper()
+		got, err := EarlyRefund(rules, days, base)
+		if err != nil {
+			t.Fatalf("early refund %d days err=%v", days, err)
+		}
+		return got.StringFixed(2)
 	}
-	if got := EarlyRefund(nil, -1, dec("100.00")); got.StringFixed(2) != "0.00" {
-		t.Fatalf("early refund negative = %s", got.StringFixed(2))
+	if got := mustEarly(rules, 0, dec("100.00")); got != "0.00" {
+		t.Fatalf("early refund 0 = %s", got)
 	}
-	if got := EarlyRefund(rules, 1, dec("269.00")); got.StringFixed(2) != "215.20" {
-		t.Fatalf("early refund 1 day = %s", got.StringFixed(2))
+	if got := mustEarly(nil, -1, dec("100.00")); got != "0.00" {
+		t.Fatalf("early refund negative = %s", got)
 	}
-	if got := EarlyRefund(rules, 2, dec("100.00")); got.StringFixed(2) != "160.00" {
-		t.Fatalf("early refund 2 days = %s", got.StringFixed(2))
+	if got := mustEarly(rules, 1, dec("269.00")); got != "215.20" {
+		t.Fatalf("early refund 1 day = %s", got)
 	}
-	if got := EarlyRefund(rules, 1, dec("100.01")); got.StringFixed(2) != "80.01" {
-		t.Fatalf("early refund rounding = %s", got.StringFixed(2))
+	if got := mustEarly(rules, 2, dec("100.00")); got != "160.00" {
+		t.Fatalf("early refund 2 days = %s", got)
+	}
+	if got := mustEarly(rules, 1, dec("100.01")); got != "80.01" {
+		t.Fatalf("early refund rounding = %s", got)
 	}
 
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic for missing early refund rule")
-		} else if err, ok := r.(error); !ok || err.Error() != "缺少费用规则：EARLY_REFUND_PCT" {
-			t.Fatalf("panic = %v", r)
-		}
-	}()
-	EarlyRefund(nil, 1, dec("100.00"))
+	if _, err := EarlyRefund(nil, 1, dec("100.00")); err == nil || err.Error() != "缺少费用规则：EARLY_REFUND_PCT" {
+		t.Fatalf("missing early refund rule err = %v", err)
+	}
 }
 
 func TestUnusedFullDays(t *testing.T) {
@@ -207,36 +202,39 @@ func TestUnusedFullDays(t *testing.T) {
 
 func TestEnergyFee(t *testing.T) {
 	rules := seedAllRules()
-	if got := EnergyFee(rules, 1, 80, 50); got.StringFixed(2) != "150.00" {
-		t.Fatalf("fuel energy = %s", got.StringFixed(2))
+	mustEnergy := func(rules []FeeRule, carEnergy, pickup, ret int) string {
+		t.Helper()
+		got, err := EnergyFee(rules, carEnergy, pickup, ret)
+		if err != nil {
+			t.Fatalf("energy fee err=%v", err)
+		}
+		return got.StringFixed(2)
 	}
-	if got := EnergyFee(rules, 0, 80, 50); got.StringFixed(2) != "60.00" {
-		t.Fatalf("electric energy = %s", got.StringFixed(2))
+	if got := mustEnergy(rules, 1, 80, 50); got != "150.00" {
+		t.Fatalf("fuel energy = %s", got)
 	}
-	if got := EnergyFee(rules, 2, 80, 50); got.StringFixed(2) != "60.00" {
-		t.Fatalf("electric energy 2 = %s", got.StringFixed(2))
+	if got := mustEnergy(rules, 0, 80, 50); got != "60.00" {
+		t.Fatalf("electric energy = %s", got)
 	}
-	if got := EnergyFee(rules, 1, 50, 80); got.StringFixed(2) != "0.00" {
-		t.Fatalf("energy higher = %s", got.StringFixed(2))
+	if got := mustEnergy(rules, 2, 80, 50); got != "60.00" {
+		t.Fatalf("electric energy 2 = %s", got)
 	}
-	if got := EnergyFee(rules, 1, 50, 50); got.StringFixed(2) != "0.00" {
-		t.Fatalf("energy equal = %s", got.StringFixed(2))
+	if got := mustEnergy(rules, 1, 50, 80); got != "0.00" {
+		t.Fatalf("energy higher = %s", got)
 	}
-	if got := EnergyFee(nil, 1, 50, 80); got.StringFixed(2) != "0.00" {
-		t.Fatalf("energy zero delta should not need rules: %s", got.StringFixed(2))
+	if got := mustEnergy(rules, 1, 50, 50); got != "0.00" {
+		t.Fatalf("energy equal = %s", got)
+	}
+	if got := mustEnergy(nil, 1, 50, 80); got != "0.00" {
+		t.Fatalf("energy zero delta should not need rules: %s", got)
 	}
 
 	rounding := []FeeRule{{RuleType: TypeEnergy, RuleCode: CodeEnergyFeeFuelPct, Value: dec("2.345"), Enabled: true}}
-	if got := EnergyFee(rounding, 1, 10, 7); got.StringFixed(2) != "7.04" { // 7.035 HALF_UP
-		t.Fatalf("energy rounding = %s", got.StringFixed(2))
+	if got := mustEnergy(rounding, 1, 10, 7); got != "7.04" { // 7.035 HALF_UP
+		t.Fatalf("energy rounding = %s", got)
 	}
 
-	defer func() {
-		if r := recover(); r == nil {
-			t.Fatal("expected panic for missing energy rule")
-		} else if err, ok := r.(error); !ok || err.Error() != "缺少费用规则：ENERGY_FEE_ELECTRIC_PCT" {
-			t.Fatalf("panic = %v", r)
-		}
-	}()
-	EnergyFee(nil, 2, 10, 5)
+	if _, err := EnergyFee(nil, 2, 10, 5); err == nil || err.Error() != "缺少费用规则：ENERGY_FEE_ELECTRIC_PCT" {
+		t.Fatalf("missing energy rule err = %v", err)
+	}
 }

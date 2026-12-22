@@ -32,6 +32,17 @@ func BuildDSN(cfg config.DBConfig) string {
 	return mc.FormatDSN()
 }
 
+// BuildMigrationDSN 在 BuildDSN 基础上开启 multiStatements，供数据库迁移整段执行多条 SQL
+// （仅 cmd/migrate 使用；应用运行期连接不开启该选项，保持单语句执行语义）。
+func BuildMigrationDSN(cfg config.DBConfig) (string, error) {
+	mc, err := mysql.ParseDSN(BuildDSN(cfg))
+	if err != nil {
+		return "", err
+	}
+	mc.MultiStatements = true
+	return mc.FormatDSN(), nil
+}
+
 func shanghai() *time.Location {
 	loc, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {

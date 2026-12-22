@@ -44,9 +44,10 @@ export function createAuthGuard(router: Router) {
       return { path: '/login', query: { redirect: to.fullPath } }
     }
 
-    // 有 token 且本地有用户：凡是带角色约束的路由（含挂在 '/' 下的公共页面），
-    // 都以服务端 /api/auth/me 的 role 为准，不信任 localStorage 里可被改写的 role。
+    // 有 token 且本地有用户：公共页面（首页/租车/车辆详情）只要本地角色满足路由角色约束
+    // 就不再每次导航都请求 /api/auth/me；受保护页面仍以服务端 role 为准，不信任 localStorage 可被改写的 role。
     if (!to.meta.roles) return true
+    if (to.meta.public && user && to.meta.roles.includes(user.role)) return true
     let me
     try {
       // 若校验登录态本身返回 401，api/client 会把这次导航的目标完整地址带到登录页。

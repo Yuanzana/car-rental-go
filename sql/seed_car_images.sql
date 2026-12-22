@@ -1,8 +1,7 @@
 -- 车辆封面图：图片在 frontend/public/img/cars/ 下（车 id 1~3 来自 schema.sql，4~103 来自 seed_cars_100.sql）。
 -- 有自己照片的车用自己的；同一车系共用一张；没有照片的车系借用同品牌、同车身类型的照片。
--- 在项目根目录执行：
---   tr -d '' < sql/seed_car_images.sql | docker exec -i car-rental-mysql sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -uroot --default-character-set=utf8mb4 car_rental'
-
+-- 在项目根目录执行（tr 去除 CRLF 中的 CR，避免 mysql 客户端解析异常）：
+--   tr -d '\r' < sql/seed_car_images.sql | docker exec -i car-rental-go-mysql sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; mysql -uroot --default-character-set=utf8mb4 car_rental'
 UPDATE car SET cover_img = '/img/cars/car-1.webp' WHERE id IN (1, 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 18, 19);
 UPDATE car SET cover_img = '/img/cars/car-2.webp' WHERE id IN (2, 52, 53, 54, 55, 64, 65, 66, 67);
 UPDATE car SET cover_img = '/img/cars/car-3.webp' WHERE id IN (3);

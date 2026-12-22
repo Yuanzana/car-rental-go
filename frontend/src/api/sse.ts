@@ -17,6 +17,7 @@ export async function chatStream(
   options: { signal?: AbortSignal } = {}
 ): Promise<void> {
   const { signal } = options
+  const hadToken = !!readStoredToken()
   const controller = new AbortController()
   let interrupted = false
   const onInterrupt = () => {
@@ -30,8 +31,12 @@ export async function chatStream(
     if (idleTimer) clearTimeout(idleTimer)
     idleTimer = setTimeout(() => controller.abort(), 75000)
   }
+  // 空闲超时从发起请求起生效：等待响应头（TTFB）过久同样会中止，而不是只约束读正文阶段。
+  armIdleTimer()
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   let missingTerminal = false
+  let callbackError: { error: unknown } | null = null
+  const frameSep = /(?:\r\n|\r(?!\n)|\n)(?:\r\n|\r(?!\n)|\n)/
   try {
     let resp: Response
     try {
@@ -49,7 +54,7 @@ export async function chatStream(
       const err = e as { name?: string } | null
       throw new Error(err?.name === 'AbortError' ? '对话超时，请重试' : '网络异常，请检查连接')
     }
-    if (resp.status === 401) throw handleUnauthorized()
+    if (resp.status === 401) throw handleUnauthorized(hadToken)
     if (!resp.ok || !resp.body) {
       let msg = `HTTP ${resp.status}`
       try {
@@ -70,7 +75,20 @@ export async function chatStream(
     let sawTerminal = false
     const handleEvent: ChatStreamHandler = (evt) => {
       if (evt.event === 'done' || evt.event === 'error') sawTerminal = true
-      onEvent(evt)
+      try {
+        onEvent(evt)
+      } catch (err) {
+        callbackError = { error: err }
+        throw err
+      }
+    }
+    const dispatch = (raw: string) => {
+      try {
+        dispatchSSE(raw, handleEvent)
+      } catch (err) {
+        if (!callbackError) callbackError = { error: err }
+        throw err
+      }
     }
 
     while (true) {
@@ -79,19 +97,20 @@ export async function chatStream(
       armIdleTimer()
       buffer += decoder.decode(value, { stream: true })
 
-      let idx: number
-      while ((idx = buffer.indexOf('\n\n')) >= 0) {
-        const raw = buffer.slice(0, idx)
-        buffer = buffer.slice(idx + 2)
-        dispatchSSE(raw, handleEvent)
+      let match: RegExpExecArray | null
+      while ((match = frameSep.exec(buffer)) !== null) {
+        const raw = buffer.slice(0, match.index)
+        buffer = buffer.slice(match.index + match[0].length)
+        dispatch(raw)
       }
     }
     buffer += decoder.decode()
-    if (buffer.trim()) dispatchSSE(buffer, handleEvent)
+    if (buffer.trim()) dispatch(buffer)
     // 此时已读完正文但可能被外部中断/超时中止；finally 释放计时器后再判定终态。
     if (!sawTerminal && !interrupted) missingTerminal = true
   } catch (e) {
     if (interrupted) return
+    if (callbackError) throw (callbackError as { error: unknown }).error
     if (reader) throw new Error('连接中断或超时，请重试')
     throw e
   } finally {
@@ -107,7 +126,7 @@ export async function chatStream(
 export function dispatchSSE(raw: string, onEvent: ChatStreamHandler): void {
   let event = 'message'
   const dataLines: string[] = []
-  for (const line of raw.split('\n')) {
+  for (const line of raw.split(/\r\n|\r|\n/)) {
     if (line.startsWith('event:')) event = line.slice(6).trim()
     else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
   }

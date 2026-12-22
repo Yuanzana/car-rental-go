@@ -43,7 +43,13 @@ class Settings(BaseSettings):
         default=60.0, validation_alias=AliasChoices("AI_MODEL_TIMEOUT_SECONDS", "MODEL_TIMEOUT_SECONDS")
     )
     model_max_retries: int = Field(
-        default=1, validation_alias=AliasChoices("AI_MODEL_MAX_RETRIES", "MODEL_MAX_RETRIES")
+        # 默认不做模型层重试：grade / rewrite / groundedness 各自已有一次重试，
+        # 两层叠加会把最坏调用次数放大为 4 倍；单轮总时长由 turn_timeout_seconds 兜底。
+        default=0,
+        validation_alias=AliasChoices("AI_MODEL_MAX_RETRIES", "MODEL_MAX_RETRIES"),
+    )
+    turn_timeout_seconds: float = Field(
+        default=45.0, validation_alias=AliasChoices("AI_TURN_TIMEOUT_SECONDS")
     )
     model_stream_usage: bool = Field(
         default=True, validation_alias=AliasChoices("AI_MODEL_STREAM_USAGE", "MODEL_STREAM_USAGE")
@@ -52,6 +58,14 @@ class Settings(BaseSettings):
     # ---- 会话记忆 / 卡片 ----
     history_turns: int = Field(
         default=6, validation_alias=AliasChoices("AI_HISTORY_TURNS", "HISTORY_TURNS")
+    )
+    history_max_chars: int = Field(
+        default=12000,
+        validation_alias=AliasChoices("AI_HISTORY_MAX_CHARS", "HISTORY_MAX_CHARS"),
+    )
+    history_max_messages: int = Field(
+        default=30,
+        validation_alias=AliasChoices("AI_HISTORY_MAX_MESSAGES", "HISTORY_MAX_MESSAGES"),
     )
     max_cards: int = Field(default=3, validation_alias=AliasChoices("AI_MAX_CARDS", "MAX_CARDS"))
     timezone: str = "Asia/Shanghai"
@@ -104,6 +118,11 @@ class Settings(BaseSettings):
     )
 
     # ---- 外网兜底 ----
+    # 外网搜索每日配额默认用 Redis 跨进程/重启共享；未配置 REDIS_HOST 时退回进程内计数。
+    redis_host: str = ""
+    redis_port: int = 6379
+    redis_password: str = ""
+    redis_db: int = 0
     web_search_enabled: bool = Field(
         default=False, validation_alias=AliasChoices("AI_WEB_SEARCH_ENABLED")
     )
@@ -131,6 +150,17 @@ class Settings(BaseSettings):
     # ---- 知识库限制 ----
     kb_file_max_bytes: int = 8388608
     kb_max_child_chunks: int = 2000
+    kb_pdf_max_pages: int = Field(
+        default=300, validation_alias=AliasChoices("AI_KB_PDF_MAX_PAGES", "KB_PDF_MAX_PAGES")
+    )
+    kb_max_extracted_chars: int = Field(
+        default=2_000_000,
+        validation_alias=AliasChoices("AI_KB_MAX_EXTRACTED_CHARS", "KB_MAX_EXTRACTED_CHARS"),
+    )
+    kb_docx_max_expanded_bytes: int = Field(
+        default=64 * 1024 * 1024,
+        validation_alias=AliasChoices("AI_KB_DOCX_MAX_EXPANDED_BYTES", "KB_DOCX_MAX_EXPANDED_BYTES"),
+    )
 
     # ---- 可选测试/调试 ----
     ai_scripted_script: str = Field(

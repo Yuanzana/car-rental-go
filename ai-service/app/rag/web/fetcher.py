@@ -1,11 +1,11 @@
-"""网页抓取：SSRF 防护、重定向与内容类型限制、限长限时、HTML 转纯文本并清洗。"""
+"""网页抓取：SSRF 防护（解析并校验公网 IP 后直接连接该 IP，Host/SNI 保持原域名）、重定向与内容类型限制、限长限时、HTML 转纯文本并清洗。"""
 import asyncio
 import ipaddress
 import logging
 import re
 import socket
 from html.parser import HTMLParser
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
 
 import httpx
 
@@ -85,6 +85,8 @@ def _is_public_ip(value: str) -> bool:
         return False
     if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
+    if not ip.is_global:
+        return False
     return not (
         ip.is_private
         or ip.is_loopback
@@ -109,6 +111,10 @@ def validate_url(url: str) -> str | None:
     if parsed.hostname.lower() in ("localhost", "localhost.localdomain"):
         return "拒绝抓取本机地址"
     try:
+        parsed.port
+    except ValueError:
+        return "URL 格式不正确"
+    try:
         ipaddress.ip_address(parsed.hostname)
     except ValueError:
         return None
@@ -122,46 +128,101 @@ def _resolve_host(host: str) -> list[str]:
     return [str(info[4][0]) for info in infos]
 
 
-async def validate_url_resolved(url: str) -> str | None:
+async def _resolve_public_ips(url: str) -> tuple[list[str], str | None]:
+    """解析并校验主机：返回（IPv4 优先的已校验公网 IP 列表, 错误原因）。
+
+    每一跳只在这里解析一次，随后直接连接返回的 IP（Host 头与 TLS SNI 仍使用原域名），
+    不让 HTTP 客户端二次解析域名，从而消除 DNS Rebinding 的 TOCTOU 窗口。
+    """
     err = validate_url(url)
     if err:
-        return err
+        return [], err
     host = urlparse(url).hostname or ""
     try:
         ipaddress.ip_address(host)
-        return None
+        return [host], None
     except ValueError:
         pass
     try:
         addresses = await asyncio.to_thread(_resolve_host, host)
     except Exception:
-        return "域名解析失败"
+        return [], "域名解析失败"
     if not addresses:
-        return "域名解析失败"
+        return [], "域名解析失败"
+    public_ips: list[str] = []
     for addr in addresses:
         if not _is_public_ip(addr):
-            return "拒绝抓取内网、回环或链路本地地址"
-    return None
+            return [], "拒绝抓取内网、回环或链路本地地址"
+        if addr not in public_ips:
+            public_ips.append(addr)
+    public_ips.sort(key=lambda addr: ipaddress.ip_address(addr).version)
+    return public_ips, None
+
+
+async def validate_url_resolved(url: str) -> str | None:
+    _, err = await _resolve_public_ips(url)
+    return err
+
+
+def _pinned_request_target(url: str, ip: str) -> tuple[str, dict[str, str], dict[str, str]]:
+    """构造直连已校验 IP 的请求目标；Host 头与 TLS SNI 保持原域名以通过证书校验。"""
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname or ""
+    ascii_host = host.encode("idna").decode("ascii") if not host.isascii() else host
+    port = parsed.port
+    ip_host = f"[{ip}]" if ":" in ip else ip
+    connect_netloc = f"{ip_host}:{port}" if port is not None else ip_host
+    connect_url = urlunsplit((scheme, connect_netloc, parsed.path or "/", parsed.query, ""))
+    header_host = f"[{ascii_host}]" if ":" in ascii_host else ascii_host
+    if port is not None:
+        header_host = f"{header_host}:{port}"
+    headers = {"User-Agent": "car-rental-ai/1.0", "Host": header_host}
+    extensions = {"sni_hostname": ascii_host} if scheme == "https" else {}
+    return connect_url, headers, extensions
 
 
 async def fetch_url(
     url: str,
     timeout: float | None = None,
     max_bytes: int | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[str | None, str | None]:
-    """抓取网页正文（已清洗）。返回 (content, error)。"""
+    """抓取网页正文（已清洗）。返回 (content, error)。
+
+    每一跳先解析主机并校验全部解析结果为公网地址，再直接连接这些已校验 IP；
+    请求的 Host 与 TLS SNI 保持原域名，避免 HTTP 客户端二次解析触发 DNS Rebinding。
+    transport 仅用于测试注入（生产使用默认网络传输）。
+    """
     timeout = settings.web_fetch_timeout_seconds if timeout is None else timeout
     max_bytes = settings.web_fetch_max_bytes if max_bytes is None else max_bytes
     current = url
     try:
         async with httpx.AsyncClient(
-            timeout=timeout, follow_redirects=False, headers={"User-Agent": "car-rental-ai/1.0"}
+            timeout=timeout,
+            follow_redirects=False,
+            transport=transport,
+            headers={"User-Agent": "car-rental-ai/1.0"},
         ) as client:
             for _ in range(_MAX_REDIRECTS + 1):
-                err = await validate_url_resolved(current)
+                ips, err = await _resolve_public_ips(current)
                 if err:
                     return None, err
-                async with client.stream("GET", current) as resp:
+                resp = None
+                last_exc: Exception | None = None
+                for ip in ips:
+                    target, headers, extensions = _pinned_request_target(current, ip)
+                    request = client.build_request(
+                        "GET", target, headers=headers, extensions=extensions
+                    )
+                    try:
+                        resp = await client.send(request, stream=True)
+                        break
+                    except httpx.TransportError as exc:
+                        last_exc = exc
+                if resp is None:
+                    raise last_exc or httpx.ConnectError("连接失败")
+                try:
                     if resp.status_code in (301, 302, 303, 307, 308):
                         location = resp.headers.get("location")
                         if not location:
@@ -186,6 +247,8 @@ async def fetch_url(
                         if total >= max_bytes:
                             break
                     raw = b"".join(chunks)
+                finally:
+                    await resp.aclose()
                 charset = "utf-8"
                 match = re.search(r"charset=([\w-]+)", content_type)
                 if match:

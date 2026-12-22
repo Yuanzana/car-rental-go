@@ -7,38 +7,59 @@ export interface DownloadedFile {
 }
 
 /** 下载受保护的归档文件（如合同 PDF）；返回浏览器可直接保存的 Blob 与文件名。 */
-export async function apiDownload(path: string, fallbackName = 'download.pdf'): Promise<DownloadedFile> {
+export async function apiDownload(
+  path: string,
+  fallbackName = 'download.pdf',
+  timeoutMs = 60000
+): Promise<DownloadedFile> {
   const headers: Record<string, string> = {}
   const token = readStoredToken()
+  const hadToken = !!token
   if (token) headers.Authorization = `Bearer ${token}`
-  let resp: Response
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    resp = await fetch(path, { headers })
-  } catch {
-    throw new ApiError('网络异常，文件下载失败', { isNetworkError: true })
-  }
-  if (resp.status === 401) throw handleUnauthorized()
-  if (!resp.ok) {
-    let msg = '文件下载失败（HTTP ' + resp.status + '）'
+    let resp: Response
     try {
-      const json = (await resp.json()) as { msg?: string }
-      if (json && json.msg) msg = json.msg
-    } catch {
-      /* 非 JSON 错误响应 */
+      resp = await fetch(path, { headers, signal: controller.signal })
+    } catch (e) {
+      const err = e as { name?: string } | null
+      throw new ApiError(
+        err?.name === 'AbortError' ? '下载超时，请稍后重试' : '网络异常，文件下载失败',
+        { isNetworkError: true }
+      )
     }
-    throw new ApiError(msg, { status: resp.status })
-  }
-  const disposition = resp.headers.get('Content-Disposition') || ''
-  const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
-  let name = fallbackName
-  if (star) {
+    if (resp.status === 401) throw handleUnauthorized(hadToken)
+    if (!resp.ok) {
+      let msg = '文件下载失败（HTTP ' + resp.status + '）'
+      try {
+        const json = (await resp.json()) as { msg?: string }
+        if (json && json.msg) msg = json.msg
+      } catch {
+        /* 非 JSON 错误响应 */
+      }
+      throw new ApiError(msg, { status: resp.status, isNetworkError: resp.status >= 500 })
+    }
+    const disposition = resp.headers.get('Content-Disposition') || ''
+    const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+    let name = fallbackName
+    if (star) {
+      try {
+        name = decodeURIComponent(star[1].replace(/^"|"$/g, ''))
+      } catch {
+        /* 保留默认文件名 */
+      }
+    }
+    let blob: Blob
     try {
-      name = decodeURIComponent(star[1].replace(/^"|"$/g, ''))
+      blob = await resp.blob()
     } catch {
-      /* 保留默认文件名 */
+      throw new ApiError('文件下载中断，请重试', { isNetworkError: true })
     }
+    return { blob, name }
+  } finally {
+    clearTimeout(timer)
   }
-  return { blob: await resp.blob(), name }
 }
 
 export function saveBlobFile({ blob, name }: DownloadedFile) {

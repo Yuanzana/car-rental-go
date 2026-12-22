@@ -13,6 +13,7 @@ Only variable names are printed; secret values never leave .env.
 """
 from __future__ import annotations
 
+import os
 import re
 import secrets
 from pathlib import Path
@@ -44,10 +45,19 @@ def random_hex(length: int) -> str:
     return secrets.token_hex((length + 1) // 2)[:length]
 
 
+def secure_permissions() -> None:
+    """Best-effort: owner-only permissions for the file containing secrets (No-op on Windows)."""
+    try:
+        os.chmod(ENV, 0o600)
+    except OSError:
+        pass
+
+
 if not ENV.exists():
     if not EXAMPLE.exists():
         raise SystemExit("缺少 .env.example，无法初始化 .env")
     ENV.write_text(EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+    secure_permissions()
     print("created .env from .env.example")
 
 raw = ENV.read_text(encoding="utf-8")
@@ -106,6 +116,7 @@ if missing:
     out.extend(f"{key}={values[key]}" for key in missing)
 
 ENV.write_text("\n".join(out) + "\n", encoding="utf-8")
+secure_permissions()
 if changed:
     print("updated: " + ", ".join(changed))
 else:

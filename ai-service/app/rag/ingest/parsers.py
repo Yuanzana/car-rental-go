@@ -5,8 +5,10 @@
 import io
 import logging
 import re
+import zipfile
 from typing import Any
 
+from app.core.config import settings
 from app.rag.errors import ParseError
 
 log = logging.getLogger(__name__)
@@ -65,6 +67,35 @@ def blocks_full_text(blocks: list[dict]) -> str:
     return "\n".join(parts)
 
 
+def _check_extracted_chars(chars: int) -> None:
+    limit = int(settings.kb_max_extracted_chars or 0)
+    if limit > 0 and chars > limit:
+        raise ParseError(f"文档提取文本超过上限（{limit} 字），请拆分后重新上传")
+
+
+def _check_pdf_page_count(page_count: int) -> None:
+    limit = int(settings.kb_pdf_max_pages or 0)
+    if limit > 0 and page_count > limit:
+        raise ParseError(f"PDF 页数超过上限（{limit} 页），请拆分后重新上传")
+
+
+def _check_docx_expanded_size(data: bytes) -> None:
+    limit = int(settings.kb_docx_max_expanded_bytes or 0)
+    if limit <= 0:
+        return
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            total = 0
+            for info in archive.infolist():
+                total += max(0, int(info.file_size))
+                if total > limit:
+                    raise ParseError(f"Word 文件解压后体积超过上限（{limit} 字节），无法解析")
+    except ParseError:
+        raise
+    except Exception as exc:
+        raise ParseError("Word 文件损坏或无法解析") from exc
+
+
 def decode_utf8(data: bytes) -> str:
     try:
         return data.decode("utf-8-sig")
@@ -74,6 +105,7 @@ def decode_utf8(data: bytes) -> str:
 
 def parse_text(text: str) -> list[dict]:
     cleaned = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    _check_extracted_chars(len(cleaned))
     blocks: list[dict] = []
     for para in re.split(r"\n\s*\n", cleaned):
         para = para.strip()
@@ -102,6 +134,7 @@ def parse_text(text: str) -> list[dict]:
 
 def parse_markdown(text: str) -> list[dict]:
     cleaned = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    _check_extracted_chars(len(cleaned))
     blocks: list[dict] = []
     stack: list[tuple[int, str]] = []
     current_level = 0
@@ -153,6 +186,8 @@ def parse_markdown(text: str) -> list[dict]:
 
 
 def parse_docx(data: bytes) -> list[dict]:
+    # 解析前先检查 zip 展开体积，防止压缩比极高的 DOCX（zip bomb）耗尽内存。
+    _check_docx_expanded_size(data)
     try:
         from docx import Document
     except Exception as exc:  # pragma: no cover - 依赖缺失
@@ -166,12 +201,15 @@ def parse_docx(data: bytes) -> list[dict]:
     stack: list[tuple[int, str]] = []
     current_level = 0
     current_heading = ""
+    char_total = 0
 
     def add_paragraph(text: str) -> None:
-        nonlocal current_level, current_heading
+        nonlocal current_level, current_heading, char_total
         text = (text or "").strip()
         if not text:
             return
+        char_total += len(text)
+        _check_extracted_chars(char_total)
         style_name = ""
         try:
             style_name = (item.style.name or "").strip()
@@ -203,6 +241,8 @@ def parse_docx(data: bytes) -> list[dict]:
                 cells = [(cell.text or "").strip().replace("\n", " ") for cell in row.cells]
                 line = " | ".join(cells).strip()
                 if line.replace("|", "").strip():
+                    char_total += len(line)
+                    _check_extracted_chars(char_total)
                     _append_block(
                         blocks, stack, current_level, current_heading, line,
                         page_no=None,
@@ -246,6 +286,7 @@ def parse_pdf_layout(
             all_lines.append((page_idx, float(line.get("size") or 0.0), text, line.get("block")))
             body_weights[size] = body_weights.get(size, 0) + len(text)
     total_chars = sum(len(text) for _, _, text, _ in all_lines)
+    _check_extracted_chars(total_chars)
     if total_chars < _MIN_PDF_CHARS:
         raise ParseError("扫描件或文本过少，无法提取文字")
 
@@ -342,11 +383,13 @@ def parse_pdf(data: bytes) -> list[dict]:
     try:
         if getattr(document, "needs_pass", False):
             raise ParseError("PDF 已加密，无法解析")
+        _check_pdf_page_count(int(getattr(document, "page_count", 0) or 0))
         try:
             toc = document.get_toc(simple=True) or []
         except Exception:
             toc = []
         pages: list[list[dict]] = []
+        extracted_chars = 0
         for page in document:
             try:
                 info = page.get_text("dict") or {}
@@ -372,6 +415,8 @@ def parse_pdf(data: bytes) -> list[dict]:
                 for idx, raw_line in enumerate(str(plain).splitlines()):
                     if raw_line.strip():
                         lines.append({"text": raw_line.strip(), "size": 0.0, "block": idx})
+            extracted_chars += sum(len(line["text"]) for line in lines)
+            _check_extracted_chars(extracted_chars)
             pages.append(lines)
         return parse_pdf_layout(pages, toc)
     finally:

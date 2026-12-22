@@ -1,4 +1,5 @@
 """知识库接口 B1–B6（POST /v1/kb/index、rebuild、DELETE、search-test、evaluate、status）。"""
+import asyncio
 import logging
 import time
 from typing import Literal
@@ -30,6 +31,29 @@ def get_store():
 log = logging.getLogger(__name__)
 
 router = APIRouter()
+
+# 同一进程内串行化全量重建；并发请求快速返回 409，避免同时创建/切换集合。
+_rebuild_lock = asyncio.Lock()
+
+
+async def _cleanup_staging_collection(store, collection: str) -> None:
+    """清理未生效的旁路集合：确认别名未指向它之后再删除，避免误删生效中的索引。"""
+    drop = getattr(store, "drop_collection", None)
+    if not callable(drop):
+        return
+    alias_target = getattr(store, "alias_target", None)
+    if callable(alias_target):
+        try:
+            if await alias_target() == collection:
+                log.warning("跳过清理仍在生效的 Milvus 集合 %s", collection)
+                return
+        except Exception as exc:
+            log.warning("查询 Milvus 别名目标失败，跳过清理旁路集合 %s: %s", collection, exc)
+            return
+    try:
+        await drop(collection)
+    except Exception as exc:
+        log.warning("清理 Milvus 集合失败 %s: %s", collection, exc)
 
 
 class KBIndexRequest(BaseModel):
@@ -101,8 +125,16 @@ async def kb_rebuild(req: KBRebuildRequest, _: Claims = Depends(require_kb_admin
             continue
         live.append(chunk)
 
+    if _rebuild_lock.locked():
+        raise HTTPException(status_code=409, detail="已有知识库全量重建正在进行，请稍后重试")
+    async with _rebuild_lock:
+        return await _run_rebuild(req.job_id, live)
+
+
+async def _run_rebuild(job_id: int, live: list[dict]) -> dict:
     collection = new_collection_name()
     staging_created = False
+    store = None
     try:
         embedder = embed_mod.get_embedder()
         store = get_store()
@@ -135,7 +167,7 @@ async def kb_rebuild(req: KBRebuildRequest, _: Claims = Depends(require_kb_admin
             embedded += len(batch)
             pct = 5 + round((embedded / max(1, total)) * 90)
             await job_mod._progress(
-                req.job_id,
+                job_id,
                 "EMBEDDING",
                 min(95, pct),
                 f"已向量化 {embedded} / {total} 块",
@@ -148,18 +180,13 @@ async def kb_rebuild(req: KBRebuildRequest, _: Claims = Depends(require_kb_admin
                 pass
         written = await store.count_chunks(collection)
         if int(written) != total:
-            drop = getattr(store, "drop_collection", None)
-            if callable(drop):
-                try:
-                    await drop(collection)
-                except Exception:
-                    pass
-            staging_created = False
             raise HTTPException(
                 status_code=503,
                 detail=f"重建校验失败：期望 {total} 条，实际 {int(written)} 条",
             )
         old = await store.switch_alias(collection)
+        # 别名切换成功后该集合已是生效集合，后续任何失败都不能再按旁路集合清理。
+        staging_created = False
         if old and old != collection:
             drop = getattr(store, "drop_collection", None)
             if callable(drop):
@@ -167,35 +194,20 @@ async def kb_rebuild(req: KBRebuildRequest, _: Claims = Depends(require_kb_admin
                     await drop(old)
                 except Exception as exc:
                     log.warning("清理旧集合失败 %s: %s", old, exc)
-        await job_mod._progress(req.job_id, "EMBEDDING", 100, "重建完成")
+        await job_mod._progress(job_id, "EMBEDDING", 100, "重建完成")
         return {"chunks": total, "collection": collection}
     except HTTPException:
-        if staging_created:
-            drop = getattr(store, "drop_collection", None)
-            if callable(drop):
-                try:
-                    await drop(collection)
-                except Exception:
-                    pass
+        if staging_created and store is not None:
+            await _cleanup_staging_collection(store, collection)
         raise
     except RagUnavailable as exc:
-        if staging_created:
-            drop = getattr(store, "drop_collection", None)
-            if callable(drop):
-                try:
-                    await drop(collection)
-                except Exception:
-                    pass
+        if staging_created and store is not None:
+            await _cleanup_staging_collection(store, collection)
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        log.exception("知识库全量重建失败 job=%s", req.job_id)
-        if staging_created:
-            drop = getattr(store, "drop_collection", None)
-            if callable(drop):
-                try:
-                    await drop(collection)
-                except Exception:
-                    pass
+        log.exception("知识库全量重建失败 job=%s", job_id)
+        if staging_created and store is not None:
+            await _cleanup_staging_collection(store, collection)
         raise HTTPException(status_code=503, detail=f"向量库不可用：{exc}") from exc
 
 

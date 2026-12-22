@@ -54,7 +54,7 @@ def test_上下文按紧凑UTF8字节计量():
 
 def test_没有内部令牌不能对话():
     with TestClient(app) as client:
-        resp = client.post("/v1/chat/stream", json={"session_id": "s1", "message": "你好"})
+        resp = client.post("/v1/chat/stream", json={"session_id": "s_5_1", "message": "你好"})
     assert resp.status_code == 401
     assert resp.json() == {"detail": "缺少内部凭证"}
 
@@ -81,13 +81,13 @@ def test_未配置模型时降级但协议完整():
     with TestClient(app) as client:
         resp = client.post(
             "/v1/chat/stream",
-            json={"session_id": "s1", "message": "明天上海取车有什么车"},
+            json={"session_id": "s_5_1", "message": "明天上海取车有什么车"},
             headers={"Authorization": f"Bearer {chat_token()}"},
         )
     assert resp.status_code == 200
     events = parse_sse(resp.text)
     assert [name for name, _ in events] == ["meta", "message", "done"]
-    assert events[0][1]["sessionId"] == "s1"
+    assert events[0][1]["sessionId"] == "s_5_1"
     assert events[0][1]["model"] == settings.model_name
     assert events[1][1]["delta"] == "智能助手尚未配置模型密钥（DEEPSEEK_API_KEY），暂时无法对话。"
     done = events[2][1]
@@ -100,7 +100,7 @@ def test_非流式降级():
     with TestClient(app) as client:
         resp = client.post(
             "/v1/chat",
-            json={"session_id": "s2", "message": "你好"},
+            json={"session_id": "s_5_2", "message": "你好"},
             headers={"Authorization": f"Bearer {chat_token()}"},
         )
     assert resp.status_code == 200
@@ -134,7 +134,7 @@ def test_请求体校验失败返回422():
 def test_删除会话():
     with TestClient(app) as client:
         resp = client.delete(
-            "/v1/sessions/s_forget",
+            "/v1/sessions/s_5_forget",
             headers={"Authorization": f"Bearer {chat_token()}"},
         )
         assert resp.status_code == 200 and resp.json() == {"deleted": True}

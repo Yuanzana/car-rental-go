@@ -1,5 +1,5 @@
 -- 全国门店与车辆演示种子（需先执行 schema.sql、seed_cars_100.sql、seed_car_images.sql）。
--- 执行：docker exec -i car-rental-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -D car_rental --default-character-set=utf8mb4' < sql/seed_regions.sql
+-- 执行：docker exec -i car-rental-go-mysql sh -c 'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -D car_rental --default-character-set=utf8mb4' < sql/seed_regions.sql
 -- 可重复执行：已有可用门店或车辆的城市保持不动；仅给缺少门店的城市新增 1 个演示网点，
 -- 给没有任何车辆的城市按 6 个车型模板新增 6 辆车。当前上海的两店 103 车不会被重复复制。
 -- 数据范围：34 个省级地区、346 个地级及直辖市/港澳城市（来源 china-area-data@5.0.1，已排除 4 个县级占位条目）。

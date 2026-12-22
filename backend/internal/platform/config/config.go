@@ -22,8 +22,11 @@ type Config struct {
 
 	CORSAllowedOrigins []string
 	SwaggerEnabled     bool
-	Demo               DemoConfig
-	StorageLocalDir    string
+	// AllowInsecureDevSecrets 仅用于本地裸机开发：显式允许仓库默认 JWT 密钥/弱口令启动。
+	// Compose 与生产都应保持 false，使用随机强密钥。
+	AllowInsecureDevSecrets bool
+	Demo                    DemoConfig
+	StorageLocalDir         string
 
 	AI AIConfig
 }
@@ -96,8 +99,9 @@ func Load() *Config {
 			Audience:   "ai",
 			TTLSeconds: 300,
 		},
-		CORSAllowedOrigins: strings.Split(envOr("CORS_ALLOWED_ORIGINS", "http://localhost:*,http://127.0.0.1:*"), ","),
-		SwaggerEnabled:     parseBool(os.Getenv("SWAGGER_ENABLED"), true),
+		CORSAllowedOrigins:      strings.Split(envOr("CORS_ALLOWED_ORIGINS", "http://localhost:*,http://127.0.0.1:*"), ","),
+		SwaggerEnabled:          parseBool(os.Getenv("SWAGGER_ENABLED"), false),
+		AllowInsecureDevSecrets: parseBool(os.Getenv("ALLOW_INSECURE_DEV_SECRETS"), false),
 		Demo: DemoConfig{
 			Enabled:  parseBool(os.Getenv("DEMO_ACCOUNTS_ENABLED"), false),
 			Password: os.Getenv("DEMO_ACCOUNT_PASSWORD"),

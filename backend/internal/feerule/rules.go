@@ -97,37 +97,37 @@ func RuleValue(rules []FeeRule, ruleType, ruleCode string) (decimal.Decimal, err
 
 // LateFee 超时费：宽限期内免费；宽限期后按小时收取日均租金的一定比例；
 // 超过“按小时计费上限”后，按超时小时折合的整天数收取日均租金。
-// 缺少依赖的规则时与 Java 抛出 IllegalStateException 等价：panic 携带错误信息。
-func LateFee(rules []FeeRule, late time.Duration, dailyRent decimal.Decimal) decimal.Decimal {
+// 缺少依赖的规则时返回错误，由调用方转换为业务错误，不再 panic。
+func LateFee(rules []FeeRule, late time.Duration, dailyRent decimal.Decimal) (decimal.Decimal, error) {
 	zero := decimal.New(0, -2)
 	if late <= 0 {
-		return zero
+		return zero, nil
 	}
 	grace, err := RuleValue(rules, TypeLateReturn, CodeLateGraceHours)
 	if err != nil {
-		panic(err)
+		return zero, err
 	}
 	maxHours, err := RuleValue(rules, TypeLateReturn, CodeLateMaxHours)
 	if err != nil {
-		panic(err)
+		return zero, err
 	}
 	hourlyRate, err := RuleValue(rules, TypeLateReturn, CodeLateHourlyRate)
 	if err != nil {
-		panic(err)
+		return zero, err
 	}
 	seconds := int64(late / time.Second)
 	hours := divCeilDec(seconds, 3600, 6)
 	if hours.Cmp(grace) <= 0 {
-		return zero
+		return zero, nil
 	}
 	if hours.Cmp(maxHours) <= 0 {
-		return dailyRent.Mul(hourlyRate).Mul(hours).DivRound(decimal.NewFromInt(100), 2)
+		return dailyRent.Mul(hourlyRate).Mul(hours).DivRound(decimal.NewFromInt(100), 2), nil
 	}
 	days := (seconds + 86399) / 86400
 	if days < 1 {
 		days = 1
 	}
-	return dailyRent.Mul(decimal.NewFromInt(days)).Round(2)
+	return dailyRent.Mul(decimal.NewFromInt(days)).Round(2), nil
 }
 
 // divCeilDec 计算 seconds / divisor 并保留 scale 位小数（向 +∞ 取整），用于超时小时数。
@@ -144,17 +144,17 @@ func divCeilDec(seconds, divisor int64, scale int32) decimal.Decimal {
 }
 
 // EarlyRefund 提前还车：只退未使用整日租金及保险的约定比例。
-func EarlyRefund(rules []FeeRule, unusedFullDays int64, dailyRentAndInsurance decimal.Decimal) decimal.Decimal {
+func EarlyRefund(rules []FeeRule, unusedFullDays int64, dailyRentAndInsurance decimal.Decimal) (decimal.Decimal, error) {
 	zero := decimal.New(0, -2)
 	if unusedFullDays <= 0 {
-		return zero
+		return zero, nil
 	}
 	pct, err := RuleValue(rules, TypeEarlyReturn, CodeEarlyRefundPct)
 	if err != nil {
-		panic(err)
+		return zero, err
 	}
 	return dailyRentAndInsurance.Mul(decimal.NewFromInt(unusedFullDays)).
-		Mul(pct).DivRound(decimal.NewFromInt(100), 2)
+		Mul(pct).DivRound(decimal.NewFromInt(100), 2), nil
 }
 
 // UnusedFullDays 提前还车可退的“未使用整日”数（N-1 口径）：
@@ -179,11 +179,11 @@ func UnusedFullDays(bookedDays int, actualPickup, actualReturn time.Time) int64 
 }
 
 // EnergyFee 油/电差额：还车低于取车时按每 1% 的约定金额收费。energy=1 为燃油，其余按电量规则。
-func EnergyFee(rules []FeeRule, carEnergy, pickupLevel, returnLevel int) decimal.Decimal {
+func EnergyFee(rules []FeeRule, carEnergy, pickupLevel, returnLevel int) (decimal.Decimal, error) {
 	zero := decimal.New(0, -2)
 	delta := pickupLevel - returnLevel
 	if delta <= 0 {
-		return zero
+		return zero, nil
 	}
 	code := CodeEnergyFeeElectric
 	if carEnergy == 1 {
@@ -191,7 +191,7 @@ func EnergyFee(rules []FeeRule, carEnergy, pickupLevel, returnLevel int) decimal
 	}
 	perPct, err := RuleValue(rules, TypeEnergy, code)
 	if err != nil {
-		panic(err)
+		return zero, err
 	}
-	return perPct.Mul(decimal.NewFromInt(int64(delta))).Round(2)
+	return perPct.Mul(decimal.NewFromInt(int64(delta))).Round(2), nil
 }

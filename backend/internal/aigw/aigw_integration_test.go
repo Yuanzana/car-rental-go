@@ -45,11 +45,12 @@ type aigwEnv struct {
 }
 
 type fakePython struct {
-	mu       sync.Mutex
-	server   *httptest.Server
-	chats    []map[string]any
-	deletes  []string
-	failNext bool
+	mu           sync.Mutex
+	server       *httptest.Server
+	chats        []map[string]any
+	deletes      []string
+	deleteStatus map[string]int
+	failNext     bool
 }
 
 func newFakePython(t *testing.T) *fakePython {
@@ -94,7 +95,14 @@ func newFakePython(t *testing.T) *fakePython {
 		sid := strings.TrimPrefix(r.URL.Path, "/v1/sessions/")
 		fp.mu.Lock()
 		fp.deletes = append(fp.deletes, sid)
+		status := fp.deleteStatus[sid]
 		fp.mu.Unlock()
+		if status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"detail":"delete failed"}`))
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"deleted":true}`))
 	})
@@ -442,6 +450,43 @@ func TestAigwChatStreamSessionsAndCleanup(t *testing.T) {
 	}
 	if err := env.db.Get(&count, `SELECT COUNT(*) FROM ai_session_cleanup WHERE session_id = ?`, sid); err != nil || count != 0 {
 		t.Fatalf("cleanup row after job=%d err=%v", count, err)
+	}
+}
+
+func TestAigwCleanupContinuesAfterFailures(t *testing.T) {
+	env := setupAigwIntegration(t)
+	const (
+		sid404 = "s_9301_cleanup_404"
+		sid500 = "s_9301_cleanup_500"
+		sidOK  = "s_9301_cleanup_ok"
+	)
+	// 通过显式 create_time 固定处理顺序：先失败(500)，再 404，最后正常。
+	for i, sid := range []string{sid500, sid404, sidOK} {
+		if _, err := env.db.Exec(
+			`INSERT INTO ai_session_cleanup(session_id, user_id, create_time) VALUES(?, 9301, DATE_ADD(NOW(), INTERVAL ? SECOND))`,
+			sid, i,
+		); err != nil {
+			t.Fatalf("insert cleanup row %s: %v", sid, err)
+		}
+	}
+	env.python.mu.Lock()
+	env.python.deleteStatus = map[string]int{
+		sid404: http.StatusNotFound,
+		sid500: http.StatusInternalServerError,
+	}
+	env.python.mu.Unlock()
+
+	job := NewCleanupJob(env.svc, env.rdb, slog.New(slog.NewTextHandler(io.Discard, nil)), "test-aigw-cleanup")
+	job.Run(context.Background())
+
+	var remaining []string
+	if err := env.db.Select(&remaining,
+		`SELECT session_id FROM ai_session_cleanup WHERE session_id LIKE 's_9301_cleanup_%' ORDER BY session_id`); err != nil {
+		t.Fatal(err)
+	}
+	// 500 的那条保留待下轮重试；404 视为远端已删除并出队；后面的正常条目也必须处理到。
+	if len(remaining) != 1 || remaining[0] != sid500 {
+		t.Fatalf("remaining cleanup rows = %v, want [%s]", remaining, sid500)
 	}
 }
 

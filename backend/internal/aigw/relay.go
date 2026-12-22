@@ -26,8 +26,9 @@ const (
 )
 
 type upstreamEvent struct {
-	name string
-	data string
+	name      string
+	data      string
+	heartbeat bool
 }
 
 type relay struct {
@@ -36,7 +37,10 @@ type relay struct {
 	internalTokenIssuer interface {
 		Issue(userID int64, traceID, scope string) (string, error)
 	}
-	log *slog.Logger
+	log          *slog.Logger
+	firstTimeout time.Duration
+	idleTimeout  time.Duration
+	totalTimeout time.Duration
 }
 
 func newRelay(baseURL string, issuer interface {
@@ -55,11 +59,24 @@ func newRelay(baseURL string, issuer interface {
 		client:              &http.Client{Transport: transport},
 		internalTokenIssuer: issuer,
 		log:                 log,
+		firstTimeout:        streamFirstTimeout,
+		idleTimeout:         streamIdleTimeout,
+		totalTimeout:        streamTotalTimeout,
 	}
 }
 
 func writeSSE(c *gin.Context, name, data string) bool {
 	_, err := fmt.Fprintf(c.Writer, "event: %s\ndata: %s\n\n", name, data)
+	if err != nil {
+		return false
+	}
+	c.Writer.Flush()
+	return true
+}
+
+// writeSSEComment 下发 SSE 注释帧（心跳）。浏览器端解析会忽略注释，但收到字节即刷新空闲计时。
+func writeSSEComment(c *gin.Context, text string) bool {
+	_, err := fmt.Fprintf(c.Writer, ": %s\n\n", text)
 	if err != nil {
 		return false
 	}
@@ -120,7 +137,13 @@ func (r *relay) pump(ctx context.Context, token string, body []byte) (<-chan ups
 					eventName = ""
 					dataLines = nil
 				} else if strings.HasPrefix(line, ":") {
-					// 心跳注释行直接跳过，不算事件
+					// SSE 心跳注释行不算业务事件，但作为上游活动信号交给 Run：
+					// 刷新首包/空闲计时器并转发为浏览器可见的注释帧。
+					select {
+					case events <- upstreamEvent{heartbeat: true}:
+					case <-ctx.Done():
+						return
+					}
 				} else {
 					field := line
 					value := ""
@@ -167,28 +190,59 @@ func (r *relay) Run(c *gin.Context, token string, payload any, t *turn) {
 	defer cancel()
 	events, errs := r.pump(reqCtx, token, body)
 
-	totalTimer := time.NewTimer(streamTotalTimeout)
+	totalTimer := time.NewTimer(r.totalTimeout)
 	defer totalTimer.Stop()
-	eventTimer := time.NewTimer(streamFirstTimeout)
+	eventTimer := time.NewTimer(r.firstTimeout)
 	defer eventTimer.Stop()
-	first := true
+	resetEventTimer := func(d time.Duration) {
+		if !eventTimer.Stop() {
+			select {
+			case <-eventTimer.C:
+			default:
+			}
+		}
+		eventTimer.Reset(d)
+	}
+	sawErrorEvent := false
+	failStream := func(reason string, upstreamErr error) {
+		if upstreamErr != nil {
+			r.log.Warn(reason, "error", upstreamErr)
+		} else {
+			r.log.Warn(reason)
+		}
+		// 上游已经下发过 error 事件时不重复补发终止帧。
+		if !sawErrorEvent {
+			_ = writeSSE(c, "error", unavailableErrorData)
+		}
+	}
 
 	for {
 		select {
 		case ev, ok := <-events:
 			if !ok {
-				return
-			}
-			if first {
-				first = false
-			}
-			if !eventTimer.Stop() {
+				cancel()
+				// pump 在非 2xx / 读错误时先写入 errs 再 close(events)；
+				// 在 events 关闭分支里显式取一次错误，避免 select 随机选中本分支时丢失错误信息。
+				var upstreamErr error
 				select {
-				case <-eventTimer.C:
+				case upstreamErr = <-errs:
 				default:
 				}
+				if upstreamErr != nil {
+					failStream("AI 上游流异常", upstreamErr)
+				} else if !sawErrorEvent {
+					failStream("AI 上游流提前结束，未收到终止事件", nil)
+				}
+				return
 			}
-			eventTimer.Reset(streamIdleTimeout)
+			resetEventTimer(r.idleTimeout)
+			if ev.heartbeat {
+				if !writeSSEComment(c, "ping") {
+					cancel()
+					return
+				}
+				continue
+			}
 			if ev.name == "meta" {
 				// 网关自己已经下发 meta，上游 meta 丢弃但重置首事件/空闲计时。
 				continue
@@ -198,6 +252,8 @@ func (r *relay) Run(c *gin.Context, token string, payload any, t *turn) {
 				t.append(deltaOf(ev.data))
 			case "done":
 				t.complete(tokensOf(ev.data))
+			case "error":
+				sawErrorEvent = true
 			}
 			if !writeSSE(c, ev.name, ev.data) {
 				cancel()
@@ -207,17 +263,17 @@ func (r *relay) Run(c *gin.Context, token string, payload any, t *turn) {
 				cancel()
 				return
 			}
-		case <-errs:
+		case err := <-errs:
 			cancel()
-			_ = writeSSE(c, "error", unavailableErrorData)
+			failStream("AI 上游流失败", err)
 			return
 		case <-eventTimer.C:
 			cancel()
-			_ = writeSSE(c, "error", unavailableErrorData)
+			failStream("AI 上游流等待超时", nil)
 			return
 		case <-totalTimer.C:
 			cancel()
-			_ = writeSSE(c, "error", unavailableErrorData)
+			failStream("AI 上游流总时长超时", nil)
 			return
 		case <-c.Request.Context().Done():
 			cancel()

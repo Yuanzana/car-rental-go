@@ -15,12 +15,13 @@ func discardLogger() *slog.Logger {
 
 func strongCfg() *config.Config {
 	return &config.Config{
-		AppEnv:   "production",
-		Profiles: []string{"prod"},
-		DB:       config.DBConfig{Password: "db-password-0123456789abcdef"},
-		Redis:    config.RedisConfig{Password: "redis-password-0123456789abcdef"},
-		JWT:      config.JWTConfig{Secret: "jwt-secret-0123456789abcdef-0123456789abcdef"},
-		Internal: config.InternalConfig{Secret: "internal-secret-0123456789abcdef-0123456789abcdef"},
+		AppEnv:             "production",
+		Profiles:           []string{"prod"},
+		CORSAllowedOrigins: []string{"https://app.example.com"},
+		DB:                 config.DBConfig{Password: "db-password-0123456789abcdef"},
+		Redis:              config.RedisConfig{Password: "redis-password-0123456789abcdef"},
+		JWT:                config.JWTConfig{Secret: "jwt-secret-0123456789abcdef-0123456789abcdef"},
+		Internal:           config.InternalConfig{Secret: "internal-secret-0123456789abcdef-0123456789abcdef"},
 	}
 }
 
@@ -30,17 +31,41 @@ func TestValidateSecrets_StrongPasses(t *testing.T) {
 	}
 }
 
-func TestValidateSecrets_NonStrictWarnsOnly(t *testing.T) {
+func TestValidateSecrets_NonStrictWarnsOnlyWithExplicitOptIn(t *testing.T) {
+	cfg := &config.Config{
+		AppEnv:                  "dev",
+		Profiles:                nil,
+		AllowInsecureDevSecrets: true,
+		DB:                      config.DBConfig{Password: ""},
+		Redis:                   config.RedisConfig{Password: "change-me"},
+		JWT:                     config.JWTConfig{Secret: "car-rental-dev-secret-key-please-change-32bytes"},
+		Internal:                config.InternalConfig{Secret: "internal-service-secret-please-change-32b"},
+	}
+	if err := ValidateSecrets(cfg, discardLogger()); err != nil {
+		t.Fatalf("explicit insecure dev opt-in should not fail: %v", err)
+	}
+}
+
+func TestValidateSecrets_NonStrictRejectsDefaultSecretsWithoutOptIn(t *testing.T) {
 	cfg := &config.Config{
 		AppEnv:   "dev",
 		Profiles: nil,
-		DB:       config.DBConfig{Password: ""},
-		Redis:    config.RedisConfig{Password: "change-me"},
 		JWT:      config.JWTConfig{Secret: "car-rental-dev-secret-key-please-change-32bytes"},
 		Internal: config.InternalConfig{Secret: "internal-service-secret-please-change-32b"},
 	}
+	err := ValidateSecrets(cfg, discardLogger())
+	if err == nil || !strings.Contains(err.Error(), "ALLOW_INSECURE_DEV_SECRETS") {
+		t.Fatalf("expected error requiring explicit opt-in, got %v", err)
+	}
+}
+
+func TestValidateSecrets_NonStrictStrongJWTSecretsPass(t *testing.T) {
+	cfg := strongCfg()
+	cfg.AppEnv = "dev"
+	cfg.Profiles = nil
+	cfg.CORSAllowedOrigins = []string{"http://localhost:*"}
 	if err := ValidateSecrets(cfg, discardLogger()); err != nil {
-		t.Fatalf("non-strict dev should not fail: %v", err)
+		t.Fatalf("strong dev secrets should pass without opt-in: %v", err)
 	}
 }
 
@@ -126,6 +151,34 @@ func TestValidateSecrets_StrictFailures(t *testing.T) {
 				c.Redis.Password = c.Internal.Secret
 			},
 			wantText: "数据库/Redis 口令不得复用 JWT 密钥",
+		},
+		{
+			name: "production cors wildcard",
+			mutate: func(c *config.Config) {
+				c.CORSAllowedOrigins = []string{"https://*.example.com"}
+			},
+			wantText: "不允许通配符",
+		},
+		{
+			name: "production cors localhost",
+			mutate: func(c *config.Config) {
+				c.CORSAllowedOrigins = []string{"https://localhost:8443"}
+			},
+			wantText: "不允许本地回环地址",
+		},
+		{
+			name: "production cors http",
+			mutate: func(c *config.Config) {
+				c.CORSAllowedOrigins = []string{"http://app.example.com"}
+			},
+			wantText: "必须使用 https",
+		},
+		{
+			name: "production cors empty",
+			mutate: func(c *config.Config) {
+				c.CORSAllowedOrigins = []string{" "}
+			},
+			wantText: "CORS_ALLOWED_ORIGINS 含空项",
 		},
 	}
 	for _, tc := range cases {

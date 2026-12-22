@@ -66,6 +66,8 @@ const damageSlot = reactive<PhotoUploadSlot>({
 })
 
 const activeSlots = computed(() => (props.variant === 'single' ? [damageSlot] : gridSlots))
+// 上传请求可能在组件卸载后才返回：卸载后不得再创建对象 URL，否则无人回收
+let unmounted = false
 
 function emitUploading() {
   emit('uploading-change', activeSlots.value.filter((s) => s.uploading).length)
@@ -93,15 +95,18 @@ async function doUpload(slot: PhotoUploadSlot, file: File) {
     fd.append('category', slot.category)
     fd.append('file', file)
     const data = await inspectionApi.uploadPhoto(fd)
+    if (unmounted) return
     if (slot.preview) URL.revokeObjectURL(slot.preview)
     slot.preview = URL.createObjectURL(file)
     slot.objectKey = data.objectKey
     ElMessage.success(`${slot.title}上传成功`)
   } catch (e) {
-    ElMessage.error(errorMessage(e))
+    if (!unmounted) ElMessage.error(errorMessage(e))
   } finally {
-    slot.uploading = false
-    emitUploading()
+    if (!unmounted) {
+      slot.uploading = false
+      emitUploading()
+    }
   }
 }
 
@@ -113,8 +118,12 @@ function getState() {
 }
 
 onBeforeUnmount(() => {
+  unmounted = true
   activeSlots.value.forEach((s) => {
-    if (s.preview) URL.revokeObjectURL(s.preview)
+    if (s.preview) {
+      URL.revokeObjectURL(s.preview)
+      s.preview = ''
+    }
   })
 })
 

@@ -161,7 +161,7 @@ def start_client():
     return TestClient(app)
 
 
-def chat(client, message, session="s_test", city="310100", context=None, request_id="req_test"):
+def chat(client, message, session="s_5_test", city="310100", context=None, request_id="req_test"):
     resp = client.post(
         "/v1/chat/stream",
         json={
@@ -373,7 +373,7 @@ def test_服务商不支持_stream_options_时自动关闭并重建(fake_stack, 
         assert [name for name, _ in chat(client, "你好")][-1] == "error"
         assert rebuilt == [False]
         assert graph_options == [False]
-        assert [name for name, _ in chat(client, "再来一次", session="s_again")][-1] == "done"
+        assert [name for name, _ in chat(client, "再来一次", session="s_5_again")][-1] == "done"
 
 
 async def collect_stream(req, order=None):
@@ -405,7 +405,7 @@ def test_会话结果先提交再发done_消息摘要游标一次提交(fake_sta
         for i in range(1, 15)
     ]
     req = service.ChatRequest(
-        session_id="s_commit", request_id="req_1", message="你好", history=history
+        session_id="s_5_commit", request_id="req_1", message="你好", history=history
     )
     reset_sse_exit_event()
     events = asyncio.run(collect_stream(req, order))
@@ -417,7 +417,7 @@ def test_会话结果先提交再发done_消息摘要游标一次提交(fake_sta
     assert len(posts) == 1
     path, payload = posts[0]
     assert path == "/internal/ai/session-turn"
-    assert payload["sessionId"] == "s_commit" and payload["requestId"] == "req_1"
+    assert payload["sessionId"] == "s_5_commit" and payload["requestId"] == "req_1"
     assert payload["content"] == "回答"
     assert payload["summary"] == "摘要：用户想租七座车"
     assert payload["summaryMessageId"] == 4
@@ -433,7 +433,7 @@ def test_提交异常时发error而非done_且finally不重复提交(fake_stack,
 
     monkeypatch.setattr(service, "internal_post", fake_post)
     use_model([AIMessage("生成好了")])
-    req = service.ChatRequest(session_id="s_commit_fail", request_id="req_fail", message="你好")
+    req = service.ChatRequest(session_id="s_5_commit_fail", request_id="req_fail", message="你好")
     reset_sse_exit_event()
     events = asyncio.run(collect_stream(req))
     names = [chunk["event"] for chunk in events]
@@ -462,7 +462,7 @@ def test_生成失败时带request_id也不保存半截回答(fake_stack, monkey
             RuntimeError("boom"),
         ]
     )
-    req = service.ChatRequest(session_id="s_gen_fail", request_id="req_gen_fail", message="我余额多少")
+    req = service.ChatRequest(session_id="s_5_gen_fail", request_id="req_gen_fail", message="我余额多少")
     reset_sse_exit_event()
     events = asyncio.run(collect_stream(req))
     names = [chunk["event"] for chunk in events]
@@ -480,7 +480,7 @@ def test_客户端中途断开不保存半截回答(fake_stack, monkeypatch):
 
     monkeypatch.setattr(service, "internal_post", fake_post)
     use_model([AIMessage("这是一段比较长的回答，会被中途取消")])
-    req = service.ChatRequest(session_id="s_cut", request_id="req_cut", message="你好")
+    req = service.ChatRequest(session_id="s_5_cut", request_id="req_cut", message="你好")
 
     async def scenario():
         response = await service.chat_stream(req, service.Claims(5, "trace_test", "chat"))
@@ -519,7 +519,7 @@ def test_四轮工具调用仍能回答_第五轮拒绝执行(fake_stack):
     ] + [AIMessage("这是最终回答"), AIMessage("摘要：用户查了余额")]
     with start_client() as client:
         model = use_model(four_rounds)
-        resp = client.post("/v1/chat/stream", json=_history_body(7, "s_limit_four"), headers=headers)
+        resp = client.post("/v1/chat/stream", json=_history_body(7, "s_5_limit_four"), headers=headers)
         assert resp.status_code == 200, resp.text
         events = parse_sse(resp.text)
     names = [name for name, _ in events]
@@ -534,7 +534,7 @@ def test_四轮工具调用仍能回答_第五轮拒绝执行(fake_stack):
     ] + [AIMessage("不应答")]
     with start_client() as client:
         model = use_model(five_rounds)
-        resp = client.post("/v1/chat/stream", json=_history_body(7, "s_limit_five"), headers=headers)
+        resp = client.post("/v1/chat/stream", json=_history_body(7, "s_5_limit_five"), headers=headers)
         events = parse_sse(resp.text)
     names = [name for name, _ in events]
     assert "done" not in names and names[-1] == "error"
@@ -559,7 +559,7 @@ def test_摘要生成的用量也计入_但摘要文字不会出现在回答里(
             history.append({"id": i * 2, "role": "assistant", "content": f"回答{i}"})
         resp = client.post(
             "/v1/chat/stream",
-            json={"session_id": "s_summary", "message": "问题8", "history": history},
+            json={"session_id": "s_5_summary", "message": "问题8", "history": history},
             headers={"Authorization": f"Bearer {internal_token()}"},
         )
         events = parse_sse(resp.text)
@@ -573,7 +573,7 @@ def test_非流式对话接口仍可用(fake_stack):
         use_model([AIMessage("一句话回答")])
         resp = client.post(
             "/v1/chat",
-            json={"session_id": "s_plain", "message": "你好"},
+            json={"session_id": "s_5_plain", "message": "你好"},
             headers={"Authorization": f"Bearer {internal_token()}"},
         )
     assert resp.status_code == 200
@@ -728,7 +728,7 @@ def test_检索事件_来源_落库与done_rag(fake_stack, monkeypatch):
     posts = fake_stack["posts"]
     assert [p[0] for p in posts] == ["/internal/ai/session-turn", "/internal/ai/retrieval-log"]
     log_payload = posts[1][1]
-    assert log_payload["sessionId"] == "s_test" and log_payload["requestId"] == "req_rag"
+    assert log_payload["sessionId"] == "s_5_test" and log_payload["requestId"] == "req_rag"
     assert log_payload["question"] == "押金多久退"
     assert log_payload["rewrites"] == 0
     assert log_payload["keptChunkIds"] == [41]
@@ -819,7 +819,7 @@ def test_非流式也返回来源与rag统计(fake_stack, monkeypatch):
         )
         resp = client.post(
             "/v1/chat",
-            json={"session_id": "s_plain_rag", "request_id": "req_plain_rag", "message": "押金多久退"},
+            json={"session_id": "s_5_plain_rag", "request_id": "req_plain_rag", "message": "押金多久退"},
             headers={"Authorization": f"Bearer {internal_token()}"},
         )
     assert resp.status_code == 200
@@ -831,3 +831,36 @@ def test_非流式也返回来源与rag统计(fake_stack, monkeypatch):
         "/internal/ai/session-turn",
         "/internal/ai/retrieval-log",
     ]
+
+
+def test_单轮流式对话超时下发error事件(fake_stack, monkeypatch):
+    async def slow_produce(graph, graph_input, config, out_queue):
+        await asyncio.sleep(5)
+        out_queue.put_nowait(("end", None, None))
+
+    monkeypatch.setattr(service, "_produce_graph", slow_produce)
+    monkeypatch.setattr(service.settings, "turn_timeout_seconds", 0.15)
+    with start_client() as client:
+        use_model([AIMessage("不会用到")])
+        events = chat(client, "你好", session="s_5_timeout")
+    names = [name for name, _ in events]
+    assert names[0] == "meta" and names[-1] == "error"
+    assert "done" not in names
+    assert events[-1][1]["detail"] == "TimeoutError"
+
+
+def test_单轮非流式对话超时返回504(fake_stack, monkeypatch):
+    class SlowGraph:
+        async def ainvoke(self, *args, **kwargs):
+            await asyncio.sleep(5)
+
+    monkeypatch.setattr(service.settings, "turn_timeout_seconds", 0.05)
+    with start_client() as client:
+        state["graph"] = SlowGraph()
+        resp = client.post(
+            "/v1/chat",
+            json={"session_id": "s_5_plain_timeout", "message": "你好"},
+            headers={"Authorization": f"Bearer {internal_token()}"},
+        )
+    assert resp.status_code == 504
+    assert "超时" in resp.json()["detail"]

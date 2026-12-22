@@ -10,13 +10,13 @@
 | 数据与缓存 | MySQL 8.4（基线 `sql/schema.sql`，51 张表）+ Redis 7（普通版，不再依赖 RediSearch/Chroma） |
 | 入口 | Nginx 前端容器监听 8080，宿主机映射 **8090**；反代 `/api/`，拒绝 `/internal/` |
 
-设计文档（模块 01–19 与总纲）位于桌面 `汽车租赁Go重写-设计文档\`；接口契约的唯一来源是本仓库 `backend/api/openapi.yaml`（OpenAPI 3.0.3，**124 个操作** = 111 个 `/api/**` + 13 个 `/internal/**`），各模块契约测试校验「注册路由集合 == OpenAPI 对应 tag 集合」。
+设计文档（模块 01–19 与总纲）位于桌面 `汽车租赁Go重写-设计文档\`；接口契约的唯一来源是本仓库 `backend/api/openapi.yaml`（OpenAPI 3.0.3，**125 个操作** = 112 个 `/api/**` + 13 个 `/internal/**`），各模块契约测试校验「注册路由集合 == OpenAPI 对应 tag 集合」。
 
 ## 已实现范围（模块 01–19）
 
 | 模块 | 内容 | 主要路由/能力 |
 |---|---|---|
-| 01 认证与安全 | 用户 JWT（HS256，7200s）、每请求回查 `status`/`token_version`、`RequireUser`/`RequireRole`、内部 JWT（`chat`/`kb_admin`=900s/`copywriting`）、CORS、BCrypt 72 字节策略、登录限流、演示账号生命周期 | `/api/auth/{login,register,me}` |
+| 01 认证与安全 | 用户 JWT（HS256，7200s）、每请求回查 `status`/`token_version`、`RequireUser`/`RequireRole`、服务端注销（递增 `token_version`）、内部 JWT（`chat`/`kb_admin`=900s/`copywriting`）、CORS、BCrypt 72 字节策略、登录限流、演示账号生命周期 | `/api/auth/{login,register,me,logout}` |
 | 02 公共数据 | 健康检查（MySQL + Redis）、公开配置、品牌/网点/保险/地区（内嵌 34 省 346 市）、`BlobStore` 本地文件存储 | `/api/{health,public/*}` |
 | 03 车辆 | 车辆搜索（11 个筛选/排序白名单/租期占用）、公开详情、价格日历、行为埋点 | `/api/cars`, `/api/cars/{id}`, `/api/cars/{id}/calendar` |
 | 04–06 收藏/预约/推荐 | 收藏切换/列表/状态；预约创建/我的/取消（车辆行锁 + ±1h 冲突）；UserCF 首页推荐、相似车、行为埋点 | `/api/favorites/**`, `/api/appointments/**`, `/api/recommend/**`, `/api/cars/{id}/similar` |
@@ -46,7 +46,7 @@ car-rental-go/
 │   │   ├── order/domain/daterange  # 租期自然日与占用结束日纯函数
 │   │   ├── platform/{apperr,config,auth,decimalx,timex,httpx,store}
 │   │   └── testsupport              # 集成测试 MySQL 测试库与 GET_LOCK 串行化
-│   ├── api/openapi.yaml             # 124 个操作接口契约
+│   ├── api/openapi.yaml             # 125 个操作接口契约
 │   ├── migrations/000001_baseline.up.sql
 │   ├── Dockerfile                   # golang:1.24 构建 + debian 非 root 运行
 │   └── go.mod / go.sum
@@ -93,7 +93,12 @@ car-rental-go/
 | `DB_ROOT_PASSWORD` / `DB_USERNAME` / `DB_PASSWORD`、`REDIS_PASSWORD` | MySQL / Redis | 必填；应用使用最小权限账号 `car_app` |
 | `APP_JWT_SECRET`、`APP_INTERNAL_SECRET` | 用户/内部 JWT | 各 ≥32 字节且互不相同；**`APP_INTERNAL_SECRET` 同时下发给 AI 服务**作为内部 JWT 校验密钥 |
 | `SPRING_PROFILES_ACTIVE` / `APP_ENV` / `DEMO_ACCOUNTS_ENABLED` / `DEMO_ACCOUNT_PASSWORD` | 运行环境与演示账号 | 生产须 `SPRING_PROFILES_ACTIVE=prod`、`APP_ENV=production`、演示账号关闭；本地 `local-demo` 可开启演示账号（`admin`/`merchant`/`user`） |
+| `SWAGGER_ENABLED` / `ALLOW_INSECURE_DEV_SECRETS` | 安全开关 | Swagger 默认关闭；非严格环境同样拒绝仓库默认 JWT 密钥，仅本地裸机开发可显式设 `ALLOW_INSECURE_DEV_SECRETS=true` 放行 |
+| `CORS_ALLOWED_ORIGINS` | 浏览器跨域来源 | 生产环境（`prod`/`APP_ENV=production`）启动时校验：必须为明确 `https://` 来源，禁止通配符与 `localhost`/`127.0.0.1` |
 | `AI_BASE_URL` / `AI_MODEL_NAME` / `AI_INDEX_TIMEOUT_SECONDS` / `AI_REBUILD_TIMEOUT_SECONDS` / `AI_KB_FILE_MAX_BYTES` | Go → AI 与知识库任务 | 默认 `http://ai-service:8000` / `deepseek-chat` / `600` / `900` / `8388608` |
+| `AI_TURN_TIMEOUT_SECONDS` / `AI_KB_PDF_MAX_PAGES` / `AI_KB_MAX_EXTRACTED_CHARS` / `AI_KB_DOCX_MAX_EXPANDED_BYTES` | AI 单轮超时与知识库解析上限 | 默认 `45` / `300` / `2000000` / `67108864`（AI 解析在独立线程执行，超限返回解析错误） |
+| `AI_HISTORY_MAX_CHARS` / `AI_HISTORY_MAX_MESSAGES` | 对话历史预算 | 默认 `12000` / `30`；限制单轮请求 `history` 的条数与总字符数，防止非交替历史绕过轮次窗口 |
+| `AI_WEB_USER_DAILY_LIMIT` / `AI_WEB_GLOBAL_DAILY_LIMIT` | 外网搜索每日配额 | 默认 `10` / `100`；Compose 中 AI 服务复用 Redis 跨进程共享计数（未配置 Redis 时回退进程内计数，Redis 故障时按超限处理） |
 | `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` | 对话模型 | 留空走降级话术（仍可启动） |
 | `DASHSCOPE_API_KEY` / `DASHSCOPE_BASE_URL` | Embedding + Rerank（百炼） | 留空时知识库入库/检索返回 503；`AI_EMBEDDING_MODEL=text-embedding-v3`、`AI_EMBEDDING_DIM=1024`、`AI_RERANK_MODEL=qwen3-rerank` |
 | `MILVUS_URI` / `MILVUS_TOKEN` / `MILVUS_COLLECTION` / `MILVUS_ALIAS` | 向量库 | 默认 `http://milvus:19530` / 空 / `kb_chunks` / `kb_active` |
@@ -114,12 +119,16 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 
 # 生产/完整栈（只对宿主机暴露 8090）
 docker compose up -d --build
+
+# 可选：导入演示数据（100 辆车 + 封面 + 全国演示网点；以 profile 方式手动触发）
+docker compose --profile seed run --rm seed
 ```
 
 - 前端入口：<http://localhost:8090>（Nginx 静态站点 + `/api/` 反代）
 - 开发直连 API：<http://127.0.0.1:18080>（`docker-compose.dev.yml` 映射）；健康检查 `GET /api/health` 同时探测 MySQL 与 Redis。
 - 开发数据库端口：MySQL `127.0.0.1:13306`、Redis `127.0.0.1:16379`；测试库 `car_rental_test` 由 `scripts/init-test-db.sql` 创建。
-- 全新数据库由 `sql/schema.sql` 初始化（含完整 19 模块表结构与种子数据）。如果复用模块 19 之前的旧开发库，需要升级 `ai_kb_doc`/`ai_kb_chunk` 并新建 `ai_kb_index_job`、`ai_retrieval_log`（全新库无需操作）。
+- 数据库结构由 `backend/migrations/*.up.sql` 版本化管理：Compose 的 `migrate` 一次性服务在 backend/worker 启动前执行未应用的迁移；旧库（已有业务表但无 `schema_migrations` 记录）只登记基线版本、不重建表。裸机部署可执行 `cd backend && go run ./cmd/migrate`。`sql/schema.sql` 是测试与手工初始化的基线快照（与 `000001_baseline.up.sql` 保持一致），集成测试通过 `testsupport.OpenMySQL` 载入。
+- 如果复用模块 19 之前的旧开发库，需要手工升级 `ai_kb_doc`/`ai_kb_chunk` 并新建 `ai_kb_index_job`、`ai_retrieval_log`（全新库无需操作）。
 - 本地演示账号由 `DEMO_ACCOUNTS_ENABLED=true` 与 `DEMO_ACCOUNT_PASSWORD` 控制；口令只在 `.env` 中，不写入日志或前端资源。
 
 ## 测试与验证
@@ -162,11 +171,16 @@ npm run build
 
 ### 接口契约
 
-- `backend/api/openapi.yaml` 描述 124 个操作；描述文字与错误码以桌面设计文档模块接口文档为准。
+- `backend/api/openapi.yaml` 描述 125 个操作；描述文字与错误码以桌面设计文档模块接口文档为准。
 - 内部接口（`/internal/**`）只接受内部 JWT（`/internal/kb/*` 要求 `scope=kb_admin`，其余 `chat`），Nginx 拒绝外网访问。
 
 ## 运行说明与边界
 
+- **数据库迁移与引用完整性**：结构变更通过 `backend/migrations/`（嵌入 `cmd/migrate`，`schema_migrations` 记录版本，MySQL 命名锁防并发）执行；表间关系由应用层事务维护、不建数据库外键，worker 的 `data-integrity-check` 任务每日巡检核心父子关系孤儿数据并记录告警（只读，不自动删除）。
+- **演示数据与回滚**：`sql/seed_cars_100.sql` 可在空库或已有基础种子数据上幂等执行，封面与全国网点分别由 `sql/seed_car_images.sql`、`sql/seed_regions.sql` 补充；`sql/rollback_seed_cars_100.sql` 可回滚测试车辆（已有订单关联的车辆会保留）。
+- **网络分段与资源限制**：前端容器只加入 `edge` 网络（仅可访问 backend），MySQL/Redis/Milvus/AI/worker/migrate 只加入 `data` 网络；各服务在 Compose 中配置了 CPU/内存上限。
+- **认证与注销**：登录使用用户 JWT（HS256）；退出登录会调用 `POST /api/auth/logout` 递增 `token_version`，使该用户此前签发的令牌在鉴权中间件处立即失效。
+- **AI 服务边界**：历史消息按条数与总字符数双重限流；会话标识必须属于当前认证用户（`s_{userId}_` 前缀）；非流式接口同样回填真实 token/耗时；检索评分、查询改写、忠实度检查与文案提示词统一清洗不可信文本；AI 服务启动时校验内部 JWT 密钥并复用 Redis 共享外网搜索配额。
 - **文件存储**：`BlobStore` 本地实现带三道路径穿越检查、同目录临时文件 + rename 原子落盘；合同 PDF、检查照片、知识库源文件均通过数据库保存相对 objectKey。
 - **知识库**：入库为持久化任务队列（`ai_kb_index_job`），worker 每 3 秒领取，Redis `kb:sync-lock` 串行化入库/删除/重建；`revision` 乐观校验丢弃过期任务；失败按 30s×尝试次数退避，最多 3 次。文档修改仅元数据时不重建索引；替换正文/重建单篇重置为 `UPLOADED` 并入队。
 - **Milvus**：单容器 standalone 通过 `ETCD_USE_EMBED=true` + `COMMON_STORAGETYPE=local` 内嵌 etcd 与本地存储，数据落在项目自己的 `./docker-data/milvus`，不触碰宿主机上其它 Milvus。

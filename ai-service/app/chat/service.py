@@ -93,9 +93,27 @@ def _page_brief(context) -> str:
     return brief
 
 
+def _bounded_history(history) -> list:
+    """只保留最近的有限条历史，并限制总字符数，避免非交替历史绕过轮次窗口放大成本。"""
+    max_messages = max(1, int(settings.history_max_messages or 0))
+    max_chars = max(1, int(settings.history_max_chars or 0))
+    selected = []
+    total = 0
+    for item in reversed(history or []):
+        if len(selected) >= max_messages:
+            break
+        cost = len(item.content or "")
+        if selected and total + cost > max_chars:
+            break
+        selected.append(item)
+        total += cost
+    selected.reverse()
+    return selected
+
+
 def _graph_input(req: ChatRequest) -> dict:
     messages = []
-    for item in req.history:
+    for item in _bounded_history(req.history):
         message_id = str(item.id) if item.id is not None else None
         message = (
             HumanMessage(content=item.content, id=message_id)
@@ -117,12 +135,18 @@ def _graph_input(req: ChatRequest) -> dict:
     }
 
 
+def _session_prefix(user_id: int) -> str:
+    return f"s_{int(user_id)}_"
+
+
 def _resolve_session_id(req: ChatRequest, user_id: int) -> str:
     session_id = (req.session_id or "").strip()
     if not session_id:
-        session_id = f"s_{user_id}_{uuid.uuid4().hex[:16]}"
+        session_id = _session_prefix(user_id) + uuid.uuid4().hex[:16]
     if not _SESSION_RE.fullmatch(session_id):
         raise HTTPException(status_code=400, detail="会话标识格式不正确")
+    if not session_id.startswith(_session_prefix(user_id)):
+        raise HTTPException(status_code=403, detail="会话不存在或无权访问")
     return session_id
 
 
@@ -250,6 +274,8 @@ async def chat_stream(req: ChatRequest, claims: Claims) -> EventSourceResponse:
         grounded: bool | None = None
         prefix_sent = False
         started = time.perf_counter()
+        turn_timeout = float(settings.turn_timeout_seconds or 0)
+        deadline = started + turn_timeout if turn_timeout > 0 else None
         out_queue: asyncio.Queue = asyncio.Queue()
         producer: asyncio.Task | None = None
 
@@ -287,6 +313,8 @@ async def chat_stream(req: ChatRequest, claims: Claims) -> EventSourceResponse:
                 )
             )
             while True:
+                if deadline is not None and time.perf_counter() >= deadline:
+                    raise TimeoutError("AI 单轮对话处理超时")
                 try:
                     item = out_queue.get_nowait()
                 except asyncio.QueueEmpty:
@@ -467,9 +495,25 @@ async def chat(req: ChatRequest, claims: Claims) -> dict:
             "rag": _default_rag(),
             "degraded": True,
         }
-    result = await graph.ainvoke(
-        _graph_input(req), config=_graph_config(claims.user_id, session_id)
-    )
+    started = time.perf_counter()
+    turn_timeout = float(settings.turn_timeout_seconds or 0)
+    try:
+        if turn_timeout > 0:
+            async with asyncio.timeout(turn_timeout):
+                result = await graph.ainvoke(
+                    _graph_input(req), config=_graph_config(claims.user_id, session_id)
+                )
+        else:
+            result = await graph.ainvoke(
+                _graph_input(req), config=_graph_config(claims.user_id, session_id)
+            )
+    except TimeoutError as exc:
+        log.warning("非流式对话处理超时 session=%s user=%s", session_id, claims.user_id)
+        raise HTTPException(status_code=504, detail="智能助手响应超时，请稍后重试") from exc
+    except Exception as exc:
+        log.exception("非流式对话失败 session=%s user=%s", session_id, claims.user_id)
+        raise HTTPException(status_code=503, detail="智能助手暂时无法回答，请稍后重试") from exc
+    elapsed_ms = int((time.perf_counter() - started) * 1000)
     reply = text_of(result["messages"][-1].content)
     if (ctx.get("rag") or {}).get("webFallback") and reply:
         reply = WEB_PREFIX + reply
@@ -478,6 +522,15 @@ async def chat(req: ChatRequest, claims: Claims) -> dict:
         reply = reply + GROUNDEDNESS_WARNING
     rag = _current_rag(ctx, grounded)
     sources = list(ctx.get("sources") or [])
+    usage = {"in": 0, "out": 0, "seen": False, "question": req.message}
+    for message in result.get("messages") or []:
+        _add_usage(usage, message)
+    rag_usage = ctx.get("rag_usage") or {}
+    if isinstance(rag_usage, dict) and rag_usage.get("seen"):
+        usage["in"] += int(rag_usage.get("in") or 0)
+        usage["out"] += int(rag_usage.get("out") or 0)
+        usage["seen"] = True
+    done = _usage_payload(usage, reply)
     if req.request_id and reply:
         try:
             await _call_internal_post(
@@ -486,8 +539,8 @@ async def chat(req: ChatRequest, claims: Claims) -> dict:
                     "sessionId": session_id,
                     "requestId": req.request_id,
                     "content": reply,
-                    "tokens": 0,
-                    "elapsedMs": 0,
+                    "tokens": done["tokens"],
+                    "elapsedMs": elapsed_ms,
                     "summary": result.get("summary", req.summary),
                     "summaryMessageId": result.get(
                         "summary_message_id", req.summary_message_id
@@ -502,7 +555,14 @@ async def chat(req: ChatRequest, claims: Claims) -> dict:
         try:
             await _call_internal_post(
                 "/internal/ai/retrieval-log",
-                _retrieval_log_payload(req, session_id, rag_log, grounded),
+                _retrieval_log_payload(
+                    req,
+                    session_id,
+                    rag_log,
+                    grounded,
+                    done["promptTokens"],
+                    done["completionTokens"],
+                ),
                 timeout=2.0,
             )
         except Exception as exc:
@@ -517,5 +577,7 @@ async def chat(req: ChatRequest, claims: Claims) -> dict:
 async def delete_session(session_id: str, claims: Claims | None = None) -> dict:
     if not _SESSION_RE.fullmatch(session_id or ""):
         raise HTTPException(status_code=400, detail="会话标识格式不正确")
+    if claims is None or not session_id.startswith(_session_prefix(claims.user_id)):
+        raise HTTPException(status_code=403, detail="会话不存在或无权访问")
     # 不启用 checkpointer：会话历史以 MySQL 为准，由 Go 后端负责删除。
     return {"deleted": True}

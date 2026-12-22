@@ -236,6 +236,25 @@ def test_增量更新未变块复用id与向量(monkeypatch):
     assert fake.docs[8]["chunk_count"] == second["chunks"]
 
 
+def test_Milvus无向量时未变分块全部重新向量化(monkeypatch):
+    fake = FakeKBBackend(make_doc(content_doc(), 1))
+    patch_backend(monkeypatch, fake)
+    store = FakeStore()
+    first = __import__("asyncio").run(
+        job.run_index_job(1, 8, store=store, embedder=FakeEmbedder())
+    )
+    # 模拟首次向量化失败 / Milvus 数据丢失：MySQL 分块仍在，但 Milvus 中该文档没有任何向量
+    store.rows.clear()
+    embedder = FakeEmbedder()
+    second = __import__("asyncio").run(
+        job.run_index_job(2, 8, store=store, embedder=embedder)
+    )
+    assert second["embedded"] == second["chunks"] == first["chunks"]
+    assert second["unchanged"] == 0
+    assert len(store.rows) == second["chunks"]
+    assert sum(len(b) for b in embedder.calls) == second["chunks"]
+
+
 def test_只改一段其余块复用_新块拿新id(monkeypatch):
     fake = FakeKBBackend(make_doc(content_doc(), 1))
     patch_backend(monkeypatch, fake)

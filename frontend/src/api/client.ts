@@ -54,9 +54,13 @@ export function redirectToLogin() {
   location.href = `/login?${query.toString()}`
 }
 
-/** 401：没带凭证的是游客，留在当前页弹出登录提醒；带凭证的是登录态已失效，回登录页 */
-export function handleUnauthorized(): ApiError {
-  if (!readStoredToken()) {
+/** 401：没带凭证的是游客，留在当前页弹出登录提醒；带凭证的是登录态已失效，回登录页。
+ *  hadToken 允许调用方传入发请求时是否携带凭证：并发请求同时 401 时，
+ *  第一个请求已清掉 localStorage，后续请求仍按“登录态失效”处理，不会被误判成游客。
+ */
+export function handleUnauthorized(hadToken?: boolean): ApiError {
+  const authenticated = hadToken ?? !!readStoredToken()
+  if (!authenticated) {
     requireLogin()
     return new ApiError('请先登录')
   }
@@ -99,6 +103,7 @@ export async function request<T>(path: string, options: ApiOptions = {}): Promis
   }
   if (body) headers['Content-Type'] = 'application/json'
   const token = readStoredToken()
+  const hadToken = !!token
   if (token) headers.Authorization = `Bearer ${token}`
 
   const controller = new AbortController()
@@ -121,7 +126,7 @@ export async function request<T>(path: string, options: ApiOptions = {}): Promis
     clearTimeout(timer)
   }
 
-  if (resp.status === 401) throw handleUnauthorized()
+  if (resp.status === 401) throw handleUnauthorized(hadToken)
 
   let json: unknown
   try {

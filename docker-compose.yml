@@ -22,7 +22,13 @@ services:
       - "3306"
     volumes:
       - ./docker-data/mysql:/var/lib/mysql
-      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    # 表结构与升级由一次性服务 `migrate`（backend/migrations/*.up.sql）在应用启动前执行
     healthcheck:
       # mysqladmin ping 在认证失败时也可能退出 0；用已认证的实际查询判定可用性
       test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql -h 127.0.0.1 -u root -Nse 'SELECT 1' car_rental | grep -qx 1"]
@@ -44,6 +50,12 @@ services:
       - "6379"
     volumes:
       - ./docker-data/redis:/data
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
     healthcheck:
       # REDISCLI_AUTH 不会把密码放进进程命令行
       test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
@@ -68,6 +80,12 @@ services:
       - "19530"
     volumes:
       - ./docker-data/milvus:/var/lib/milvus
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9091/healthz"]
       interval: 10s
@@ -111,11 +129,20 @@ services:
       - "8080"
     volumes:
       - uploads:/app/data/uploads
+    # edge 供前端 Nginx 反代访问；data 供访问 MySQL / Redis / AI / Milvus
+    networks: [data, edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 512M
     depends_on:
       mysql:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     # /api/health 会检查 MySQL 与 Redis，只有依赖恢复后才标记 healthy
     healthcheck:
       test: ["CMD", "/app/api", "--healthcheck"]
@@ -132,10 +159,34 @@ services:
     environment: *backend-env
     volumes:
       - uploads:/app/data/uploads
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
     depends_on:
       mysql:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  migrate:
+    build: ./backend
+    entrypoint: ["/app/migrate"]
+    container_name: car-rental-go-migrate
+    restart: "no"
+    environment: *backend-env
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    depends_on:
+      mysql:
         condition: service_healthy
 
   ai-service:
@@ -150,6 +201,9 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
       AI_MODEL_NAME: ${AI_MODEL_NAME:-deepseek-chat}
+      AI_TURN_TIMEOUT_SECONDS: ${AI_TURN_TIMEOUT_SECONDS:-45}
+      AI_HISTORY_MAX_CHARS: ${AI_HISTORY_MAX_CHARS:-12000}
+      AI_HISTORY_MAX_MESSAGES: ${AI_HISTORY_MAX_MESSAGES:-30}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com}
       AI_EMBEDDING_MODEL: ${AI_EMBEDDING_MODEL:-text-embedding-v3}
@@ -166,12 +220,27 @@ services:
       AI_WEB_SEARCH_PROVIDER: ${AI_WEB_SEARCH_PROVIDER:-none}
       AI_WEB_SEARCH_API_KEY: ${AI_WEB_SEARCH_API_KEY:-}
       KB_FILE_MAX_BYTES: ${AI_KB_FILE_MAX_BYTES:-8388608}
+      KB_PDF_MAX_PAGES: ${AI_KB_PDF_MAX_PAGES:-300}
+      KB_MAX_EXTRACTED_CHARS: ${AI_KB_MAX_EXTRACTED_CHARS:-2000000}
+      KB_DOCX_MAX_EXPANDED_BYTES: ${AI_KB_DOCX_MAX_EXPANDED_BYTES:-67108864}
+      # 外网搜索每日配额在 Redis 跨进程共享（未配置时回退进程内计数）
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
       TZ: Asia/Shanghai
     expose:
       - "8000"
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
     depends_on:
       backend:
         condition: service_started
+      redis:
+        condition: service_healthy
       milvus:
         condition: service_healthy
     healthcheck:
@@ -185,11 +254,55 @@ services:
     build: ./frontend
     container_name: car-rental-go-frontend
     restart: unless-stopped
+    # 只暴露在 edge 网络：可反代 backend，但无法直连 MySQL / Redis / Milvus / AI
+    networks: [edge]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
     ports:
       - "${FRONTEND_PORT:-8090}:8080"
     depends_on:
       backend:
         condition: service_healthy
+
+  # 可选演示数据（默认不启动）：docker compose --profile seed run --rm seed
+  seed:
+    image: docker.m.daocloud.io/library/mysql@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+    container_name: car-rental-go-seed
+    profiles: ["seed"]
+    restart: "no"
+    environment:
+      MYSQL_PWD: ${DB_ROOT_PASSWORD:?请先运行 python scripts/bootstrap_env.py 生成 .env}
+      TZ: Asia/Shanghai
+    volumes:
+      - ./sql:/seed:ro
+    networks: [data]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        mysql -h mysql -uroot --default-character-set=utf8mb4 car_rental < /seed/seed_cars_100.sql
+        mysql -h mysql -uroot --default-character-set=utf8mb4 car_rental < /seed/seed_car_images.sql
+        mysql -h mysql -uroot --default-character-set=utf8mb4 car_rental < /seed/seed_regions.sql
+    depends_on:
+      mysql:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+networks:
+  # 前端容器只加入 edge；数据库/缓存/向量库只加入 data，纵深隔离。
+  edge:
+    name: car-rental-go-edge
+  data:
+    name: car-rental-go-data
 
 volumes:
   # 合同 PDF / 检查照片 / 知识库源文件（命名卷由 Docker 管理所有者，容器用户 app 可写）

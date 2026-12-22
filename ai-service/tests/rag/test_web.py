@@ -1,5 +1,7 @@
 import asyncio
 
+import httpx
+
 from app.core.config import settings
 from app.rag.web import fetcher
 from app.rag.web.budget import budget
@@ -62,6 +64,106 @@ def test_抓取拒绝内网地址不发起网络请求():
     assert err and "内网" in err
     content, err = asyncio.run(fetch_url("http://169.254.169.254/latest", timeout=1.0))
     assert content is None and err
+
+
+def test_抓取只解析一次并连接已校验IP且保留Host与SNI(monkeypatch):
+    resolved = []
+    seen = {}
+
+    def fake_resolve(host):
+        resolved.append(host)
+        return ["93.184.216.34"]
+
+    async def handler(request):
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers.get("host")
+        seen["sni"] = request.extensions.get("sni_hostname")
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/plain; charset=utf-8"},
+            content="正常内容".encode("utf-8"),
+        )
+
+    monkeypatch.setattr(fetcher, "_resolve_host", fake_resolve)
+    transport = httpx.MockTransport(handler)
+    content, err = asyncio.run(
+        fetch_url("https://example.com/a?b=1", timeout=2.0, transport=transport)
+    )
+    assert err is None and content == "正常内容"
+    # 域名只解析一次；真正发起连接的 URL 使用已校验 IP，Host 与 TLS SNI 仍为原域名
+    assert resolved == ["example.com"]
+    assert seen == {
+        "url": "https://93.184.216.34/a?b=1",
+        "host": "example.com",
+        "sni": "example.com",
+    }
+
+
+def test_解析结果含内网地址时拒绝抓取且不发起请求(monkeypatch):
+    resolved = []
+
+    def fake_resolve(host):
+        resolved.append(host)
+        return ["10.0.0.8", "93.184.216.34"]
+
+    def handler(request):
+        raise AssertionError("不应向任何解析结果发起请求")
+
+    monkeypatch.setattr(fetcher, "_resolve_host", fake_resolve)
+    transport = httpx.MockTransport(handler)
+    content, err = asyncio.run(
+        fetch_url("http://rebind.example/secret", timeout=2.0, transport=transport)
+    )
+    assert content is None
+    assert err and "内网" in err
+    assert resolved == ["rebind.example"]
+
+
+def test_重定向再次解析并校验_拒绝跳转到内网(monkeypatch):
+    resolved = []
+    targets = {"public.example": ["93.184.216.34"], "internal.example": ["127.0.0.1"]}
+    requested = []
+
+    def fake_resolve(host):
+        resolved.append(host)
+        return targets[host]
+
+    def handler(request):
+        requested.append(str(request.url))
+        return httpx.Response(302, headers={"location": "http://internal.example/secret"})
+
+    monkeypatch.setattr(fetcher, "_resolve_host", fake_resolve)
+    transport = httpx.MockTransport(handler)
+    content, err = asyncio.run(
+        fetch_url("http://public.example/start", timeout=2.0, transport=transport)
+    )
+    assert content is None
+    assert err and "内网" in err
+    assert requested == ["http://93.184.216.34/start"]
+    assert resolved == ["public.example", "internal.example"]
+
+
+def test_抓取多IP时连接失败回退下一个已校验IP(monkeypatch):
+    attempted = []
+
+    def fake_resolve(host):
+        return ["93.184.216.34", "93.184.216.35"]
+
+    def handler(request):
+        attempted.append(request.url.host)
+        if request.url.host == "93.184.216.34":
+            raise httpx.ConnectError("first down", request=request)
+        return httpx.Response(
+            200, headers={"content-type": "text/html; charset=utf-8"}, content=b"<p>ok</p>"
+        )
+
+    monkeypatch.setattr(fetcher, "_resolve_host", fake_resolve)
+    transport = httpx.MockTransport(handler)
+    content, err = asyncio.run(
+        fetch_url("https://example.com/", timeout=2.0, transport=transport)
+    )
+    assert err is None and content == "ok"
+    assert attempted == ["93.184.216.34", "93.184.216.35"]
 
 
 def test_外网搜索限额(monkeypatch):

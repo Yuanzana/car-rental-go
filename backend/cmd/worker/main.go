@@ -46,6 +46,9 @@ func run() error {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	slog.SetDefault(logger)
 	cfg := config.Load()
+	if err := platformauth.ValidateSecrets(cfg, logger); err != nil {
+		return err
+	}
 
 	blob, err := store.NewLocalBlob(cfg.StorageLocalDir)
 	if err != nil {
@@ -94,6 +97,11 @@ func run() error {
 			job:      job.NewKBIndexJob(db, rdb, aigwSvc.Client(), cfg.AI.IndexTimeout, cfg.AI.RebuildTimeout, logger, id),
 			initial:  3 * time.Second,
 			interval: 3 * time.Second,
+		},
+		{
+			job:      job.NewIntegrityCheckJob(db, logger),
+			initial:  15 * time.Minute,
+			interval: 24 * time.Hour,
 		},
 	}
 
