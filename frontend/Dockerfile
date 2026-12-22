@@ -1,6 +1,11 @@
 # Node 24 LTS；Nginx 1.30 稳定版（1.28 已于 2026-04-14 结束支持）
 # 基础镜像固定 digest，保证同一提交重复构建使用相同上游内容
 FROM docker.m.daocloud.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
+# 本地演示账号快捷填充信息（生产构建保持默认空/关闭，不写入仓库源码）
+ARG VITE_DEMO_ACCOUNTS_ENABLED=false
+ARG VITE_DEMO_PASSWORD=
+ENV VITE_DEMO_ACCOUNTS_ENABLED=${VITE_DEMO_ACCOUNTS_ENABLED} \
+    VITE_DEMO_PASSWORD=${VITE_DEMO_PASSWORD}
 WORKDIR /app
 COPY package*.json ./
 RUN npm config set registry https://registry.npmmirror.com && npm ci

@@ -35,7 +35,22 @@
       </el-tab-pane>
     </el-tabs>
 
-    <div class="login-hint">演示账号由管理员在部署环境中配置，请向管理员获取登录信息。</div>
+    <div v-if="demoAccounts.length" class="demo-accounts">
+      <div class="demo-head">
+        <b>本地演示账号</b>
+        <span>点击自动填充账号和密码</span>
+      </div>
+      <button v-for="account in demoAccounts" :key="account.username" type="button"
+              :class="['demo-item', { active: isDemoFilled(account) }]"
+              @click="fillDemo(account)">
+        <span class="demo-role">{{ account.label }}</span>
+        <span class="demo-cred">
+          <span class="demo-user">{{ account.username }}</span>
+          <span class="demo-divider">/</span>
+          <code class="demo-pass">{{ account.password }}</code>
+        </span>
+      </button>
+    </div>
   </div>
 </template>
 
@@ -55,6 +70,34 @@ const tab = ref('login')
 const loading = ref(false)
 const form = reactive<LoginReq>({ username: '', password: '' })
 const reg = reactive<RegisterReq>({ username: '', password: '', nickname: '' })
+
+interface DemoAccount {
+  label: string
+  username: string
+  password: string
+}
+
+// 本地演示只在构建时显式开启 DEMO_ACCOUNTS_ENABLED=true 且提供口令时展示；
+// 口令由 docker compose 构建参数注入，不写进仓库源码或生产构建。
+const demoEnabled = String(import.meta.env.VITE_DEMO_ACCOUNTS_ENABLED || '').toLowerCase() === 'true'
+const demoPassword = import.meta.env.VITE_DEMO_PASSWORD || ''
+const demoAccounts: DemoAccount[] = demoEnabled && demoPassword
+  ? [
+      { label: '平台管理员', username: 'admin', password: demoPassword },
+      { label: '车商', username: 'merchant', password: demoPassword },
+      { label: '租客', username: 'user', password: demoPassword }
+    ]
+  : []
+
+function isDemoFilled(account: DemoAccount) {
+  return form.username === account.username && form.password === account.password
+}
+
+function fillDemo(account: DemoAccount) {
+  tab.value = 'login'
+  form.username = account.username
+  form.password = account.password
+}
 
 async function submit(payload: LoginReq | RegisterReq, mode: 'login' | 'register') {
   if (loading.value) return
@@ -102,14 +145,71 @@ const doRegister = () => {
   font-size: 15px;
   height: 42px;
 }
-.login-hint {
+.demo-accounts {
   margin-top: 24px;
   padding: 12px 14px;
   border-radius: 8px;
   background: var(--bg-soft);
   border: 1px solid var(--line);
+}
+.demo-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
   color: var(--muted);
   font-size: 12px;
-  line-height: 1.7;
+}
+.demo-head b {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.demo-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+.demo-item:hover,
+.demo-item.active {
+  border-color: var(--brand);
+  background: #fffdf5;
+}
+.demo-role {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.demo-cred {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.demo-user {
+  font-weight: 600;
+}
+.demo-divider {
+  color: var(--muted);
+}
+.demo-pass {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  word-break: break-all;
 }
 </style>

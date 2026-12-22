@@ -251,7 +251,11 @@ services:
       start_period: 20s
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_DEMO_ACCOUNTS_ENABLED: ${DEMO_ACCOUNTS_ENABLED:-false}
+        VITE_DEMO_PASSWORD: ${DEMO_ACCOUNT_PASSWORD:-}
     container_name: car-rental-go-frontend
     restart: unless-stopped
     # 只暴露在 edge 网络：可反代 backend，但无法直连 MySQL / Redis / Milvus / AI
